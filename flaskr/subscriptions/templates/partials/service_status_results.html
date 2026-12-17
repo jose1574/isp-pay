@@ -2,6 +2,8 @@
   method="get"
   action="{{ url_for('subscriptions.service_status') }}"
   class="d-flex align-items-center gap-2 flex-wrap"
+  data-current-page="{{ page }}"
+  data-current-per-page="{{ per_page }}"
   hx-get="{{ url_for('subscriptions.service_status') }}"
   hx-target="#service-status-results"
   hx-swap="innerHTML"
@@ -68,7 +70,23 @@
     </thead>
     <tbody>
       {% for subscription in subscriptions %}
-      <tr>
+      <tr
+        class="service-status-row"
+        role="button"
+        tabindex="0"
+        style="cursor: pointer;"
+        data-bs-toggle="modal"
+        data-bs-target="#serviceActionModal"
+        data-client-name="{{ subscription.client_name or '' }}"
+        data-client-code="{{ subscription.client_code or '' }}"
+        data-route-id="{{ subscription.route_id or '' }}"
+        data-mac-address="{{ subscription.installation_mac_address or '' }}"
+        data-router-name="{{ subscription.router_name or '' }}"
+        data-app-status="{{ subscription.subscription_status_label }}"
+        data-router-status="{{ subscription.router_status }}"
+        data-network-status="{{ subscription.network_status }}"
+        aria-label="Gestionar servicio de {{ subscription.client_name or subscription.client_code }}"
+      >
         <td>
           <div>{{ subscription.client_name or '-' }}</div>
           <small class="text-body-secondary">{{ subscription.client_code or '-' }}</small>
@@ -93,7 +111,7 @@
             {{ subscription.router_status }}
           </span>
           {% if subscription.route_id %}
-          <small class="d-block text-body-secondary">Router #{{ subscription.route_id }}</small>
+          <small class="d-block text-body-secondary">{{ subscription.router_name or ('Router #' ~ subscription.route_id) }}</small>
           {% endif %}
         </td>
         <td>

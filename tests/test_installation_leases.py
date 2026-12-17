@@ -2,13 +2,14 @@ import importlib
 import unittest
 from datetime import date
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from flaskr import create_app
 
 
 routes_module = importlib.import_module('flaskr.installations.routes')
 subscriptions_routes_module = importlib.import_module('flaskr.subscriptions.routes')
+automation_worker_module = importlib.import_module('flaskr.automation.services.worker')
 
 
 class FakeMikroTik:
@@ -223,6 +224,7 @@ class InstallationLeasesTest(unittest.TestCase):
                 'installation_no_installation': 'contrato-17',
                 'installation_mac_address': 'AA:BB:CC:DD:EE:01',
                 'route_id': 1,
+                'router_name': 'MikroTik Principal',
                 'plan_code': 'P1',
                 'plan_description': 'Plan Uno',
                 'status': 'activo',
@@ -309,6 +311,8 @@ class InstallationLeasesTest(unittest.TestCase):
         page = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
         self.assertIn('Cliente Uno', page)
+        self.assertIn('MikroTik Principal', page)
+        self.assertIn('data-router-name="MikroTik Principal"', page)
         self.assertIn('Activo', page)
         self.assertIn('Habilitado', page)
         self.assertIn('Conectado', page)
@@ -440,6 +444,9 @@ class InstallationLeasesTest(unittest.TestCase):
         self.assertIn('Sin instalación', page)
         self.assertIn('No disponible', page)
         self.assertNotIn('Desconectado', page)
+        self.assertIn('id="serviceActionModal"', page)
+        self.assertIn('data-bs-target="#serviceActionModal"', page)
+        self.assertIn('Esta acción modifica el acceso en MikroTik y no cambia el estado de ISP PAY.', page)
         count_subscriptions.assert_called_once_with(search='Cliente')
         get_subscriptions.assert_called_once_with(page=1, per_page=10, search='Cliente')
         connect_router.assert_not_called()
@@ -476,3 +483,43 @@ class InstallationLeasesTest(unittest.TestCase):
         self.assertIn('name="mismatch"', page)
         self.assertIn('Cliente Seis', page)
         self.assertIn('service-status-results', page)
+
+    def test_service_status_router_actions_only_update_mikrotik(self):
+        action_data = {
+            'route_id': '3',
+            'mac_address': 'AA:BB:CC:DD:EE:FF',
+            'q': 'Cliente Uno',
+            'page': '2',
+            'per_page': '10',
+            'mismatch': 'router_enabled_app_inactive',
+        }
+
+        with patch.object(
+            automation_worker_module,
+            'client_activation',
+            side_effect=[
+                (True, 'Cliente activado correctamente.'),
+                (True, 'Cliente desactivado correctamente.'),
+            ],
+        ) as client_activation:
+            activate_response = self.client.post(
+                '/subscriptions/service-status/router/activate',
+                data=action_data,
+            )
+            deactivate_response = self.client.post(
+                '/subscriptions/service-status/router/deactivate',
+                data=action_data,
+            )
+
+        self.assertEqual(activate_response.status_code, 302)
+        self.assertEqual(deactivate_response.status_code, 302)
+        self.assertIn('q=Cliente+Uno', activate_response.headers['Location'])
+        self.assertIn('page=2', activate_response.headers['Location'])
+        self.assertIn('mismatch=router_enabled_app_inactive', activate_response.headers['Location'])
+        self.assertEqual(
+            client_activation.call_args_list,
+            [
+                call('AA:BB:CC:DD:EE:FF', 3, enabled=True),
+                call('AA:BB:CC:DD:EE:FF', 3, enabled=False),
+            ],
+        )

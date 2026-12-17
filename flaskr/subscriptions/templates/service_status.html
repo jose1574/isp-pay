@@ -16,4 +16,104 @@
     {% include 'partials/service_status_results.html' %}
   </div>
 </div>
+
+<div class="modal fade" id="serviceActionModal" tabindex="-1" aria-labelledby="serviceActionModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-5" id="serviceActionModalLabel">Gestionar servicio en MikroTik</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <h3 class="h6 mb-3" id="service-action-client-name"></h3>
+        <dl class="row mb-3">
+          <dt class="col-5">ISP PAY</dt>
+          <dd class="col-7" id="service-action-app-status">-</dd>
+          <dt class="col-5">Router</dt>
+          <dd class="col-7" id="service-action-router-name">-</dd>
+          <dt class="col-5">MikroTik</dt>
+          <dd class="col-7" id="service-action-router-status">-</dd>
+          <dt class="col-5">Conexión</dt>
+          <dd class="col-7" id="service-action-network-status">-</dd>
+        </dl>
+        <div class="alert alert-warning d-none" id="service-action-assignment-warning" role="alert">
+          Esta instalación no tiene router y MAC asignados; no se puede cambiar el servicio.
+        </div>
+        <p class="small text-body-secondary mb-0">
+          Esta acción modifica el acceso en MikroTik y no cambia el estado de ISP PAY.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+        <form method="post" action="{{ url_for('subscriptions.activate_router_service') }}" class="service-action-form">
+          <input type="hidden" name="route_id">
+          <input type="hidden" name="mac_address">
+          <input type="hidden" name="q">
+          <input type="hidden" name="page">
+          <input type="hidden" name="per_page">
+          <input type="hidden" name="mismatch">
+          <button type="submit" class="btn btn-success service-action-button" disabled>Activar en router</button>
+        </form>
+        <form method="post" action="{{ url_for('subscriptions.deactivate_router_service') }}" class="service-action-form">
+          <input type="hidden" name="route_id">
+          <input type="hidden" name="mac_address">
+          <input type="hidden" name="q">
+          <input type="hidden" name="page">
+          <input type="hidden" name="per_page">
+          <input type="hidden" name="mismatch">
+          <button type="submit" class="btn btn-danger service-action-button" disabled>Desactivar en router</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const modal = document.getElementById('serviceActionModal');
+    if (!modal) return;
+
+    modal.addEventListener('show.bs.modal', function (event) {
+      const row = event.relatedTarget;
+      if (!row) return;
+
+      document.getElementById('service-action-client-name').textContent =
+        row.dataset.clientName || row.dataset.clientCode || 'Cliente';
+      document.getElementById('service-action-app-status').textContent = row.dataset.appStatus || '-';
+      document.getElementById('service-action-router-name').textContent =
+        row.dataset.routerName || (row.dataset.routeId ? 'Router #' + row.dataset.routeId : '-');
+      document.getElementById('service-action-router-status').textContent = row.dataset.routerStatus || '-';
+      document.getElementById('service-action-network-status').textContent = row.dataset.networkStatus || '-';
+
+      const resultsForm = document.querySelector('#service-status-results form');
+      const q = resultsForm ? resultsForm.querySelector('[name="q"]').value : '';
+      const mismatch = resultsForm ? resultsForm.querySelector('[name="mismatch"]').value : 'all';
+      const page = resultsForm ? resultsForm.dataset.currentPage : '1';
+      const perPage = resultsForm ? resultsForm.dataset.currentPerPage : '10';
+      const canChangeService = Boolean(row.dataset.routeId && row.dataset.macAddress);
+
+      modal.querySelectorAll('.service-action-form').forEach(function (form) {
+        form.querySelector('[name="route_id"]').value = row.dataset.routeId || '';
+        form.querySelector('[name="mac_address"]').value = row.dataset.macAddress || '';
+        form.querySelector('[name="q"]').value = q;
+        form.querySelector('[name="page"]').value = page;
+        form.querySelector('[name="per_page"]').value = perPage;
+        form.querySelector('[name="mismatch"]').value = mismatch;
+        form.querySelector('.service-action-button').disabled = !canChangeService;
+      });
+
+      document.getElementById('service-action-assignment-warning')
+        .classList.toggle('d-none', canChangeService);
+    });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (!event.target.closest) return;
+      const row = event.target.closest('.service-status-row');
+      if (!row) return;
+      event.preventDefault();
+      bootstrap.Modal.getOrCreateInstance(modal).show(row);
+    });
+  })();
+</script>
 {% endblock %}

@@ -308,6 +308,49 @@ def service_status():
     )
 
 
+def _change_service_status_on_router(enabled):
+    route_id = request.form.get('route_id', type=int)
+    mac_address = (request.form.get('mac_address') or '').strip()
+    q = (request.form.get('q') or '').strip()
+    page = max(1, request.form.get('page', 1, type=int) or 1)
+    per_page = request.form.get('per_page', 10, type=int) or 10
+    per_page = min(max(5, per_page), 100)
+    mismatch = request.form.get('mismatch', 'all')
+    if mismatch not in {'all', 'router_enabled_app_inactive'}:
+        mismatch = 'all'
+
+    if route_id is None or not mac_address:
+        flash('Se requiere un router y una direccion MAC para cambiar el servicio.', 'danger')
+    else:
+        from flaskr.automation.services.worker import client_activation
+
+        try:
+            success, message = client_activation(mac_address, route_id, enabled=enabled)
+        except ValueError as error:
+            success, message = False, str(error)
+        flash(message, 'success' if success else 'danger')
+
+    return redirect(
+        url_for(
+            'subscriptions.service_status',
+            q=q or None,
+            page=page,
+            per_page=per_page,
+            mismatch=mismatch,
+        )
+    )
+
+
+@subscriptions_bp.route('/service-status/router/activate', methods=['POST'])
+def activate_router_service():
+    return _change_service_status_on_router(enabled=True)
+
+
+@subscriptions_bp.route('/service-status/router/deactivate', methods=['POST'])
+def deactivate_router_service():
+    return _change_service_status_on_router(enabled=False)
+
+
 @subscriptions_bp.route('/subscription', methods=['GET'])
 def subscription():
     code = (request.args.get('code') or '').strip()

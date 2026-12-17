@@ -255,6 +255,8 @@ def get_subscriptions(page: int | None = None, per_page: int | None = None, sear
                OR s.status ILIKE :search
                OR CAST(s.installation AS TEXT) ILIKE :search
                OR COALESCE({installation_alias_expr}, '') ILIKE :search
+               OR COALESCE(r.identity, '') ILIKE :search
+               OR COALESCE(r.description, '') ILIKE :search
                OR COALESCE(i.mac_address, '') ILIKE :search
                OR CAST(i.route_id AS TEXT) ILIKE :search
                OR CAST(s.cutoff_day AS TEXT) ILIKE :search
@@ -272,11 +274,18 @@ def get_subscriptions(page: int | None = None, per_page: int | None = None, sear
             i.install_date AS installation_date,
             i.mac_address AS installation_mac_address,
             i.route_id,
+            COALESCE(
+                NULLIF(r.identity, ''),
+                NULLIF(r.description, ''),
+                r.ip_address,
+                'Router #' || i.route_id::TEXT
+            ) AS router_name,
             {installation_alias_expr} AS installation_no_installation
         FROM genius.subscription s
         LEFT JOIN clients c ON c.code = s.client_code
         LEFT JOIN genius.plans p ON p.code = s.plan_code
         LEFT JOIN genius.installations i ON i.id = s.installation
+        LEFT JOIN genius.routes r ON r.correlative = i.route_id
         {where_clause}
         ORDER BY s.correlative DESC
     """
@@ -310,6 +319,8 @@ def get_subscriptions_count(search: str | None = None):
                OR s.status ILIKE :search
                OR CAST(s.installation AS TEXT) ILIKE :search
                OR COALESCE({installation_alias_expr}, '') ILIKE :search
+               OR COALESCE(r.identity, '') ILIKE :search
+               OR COALESCE(r.description, '') ILIKE :search
                OR COALESCE(i.mac_address, '') ILIKE :search
                OR CAST(i.route_id AS TEXT) ILIKE :search
                OR CAST(s.cutoff_day AS TEXT) ILIKE :search
@@ -326,6 +337,7 @@ def get_subscriptions_count(search: str | None = None):
             LEFT JOIN clients c ON c.code = s.client_code
             LEFT JOIN genius.plans p ON p.code = s.plan_code
             LEFT JOIN genius.installations i ON i.id = s.installation
+            LEFT JOIN genius.routes r ON r.correlative = i.route_id
             {where_clause}
             """
         ),
