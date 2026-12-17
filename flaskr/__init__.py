@@ -1,7 +1,8 @@
 import os
+from datetime import timedelta
 
 import click
-from flask import Flask
+from flask import Flask, g, redirect, request, session, url_for
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import text
 
@@ -72,10 +73,17 @@ def create_app(test_config=None):
 
     # create and configure the app
     app = Flask(__name__, instance_relative_config=True)
-    app.config['SECRET_KEY'] = os.environ.get("SECRET_KEY", "dev")
+    app.config['SECRET_KEY'] = None
     app.config['SQLALCHEMY_DATABASE_URI'] = "postgresql://postgres:root@localhost:5432/cadm_geniusnet"
 
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    app.config['SESSION_COOKIE_HTTPONLY'] = True
+    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=8)
+    app.config.setdefault(
+        'SESSION_COOKIE_SECURE',
+        os.environ.get('SESSION_COOKIE_SECURE', 'false').lower() in ('1', 'true', 'yes'),
+    )
     app.config.setdefault('AUTO_INIT_DB', os.environ.get('AUTO_INIT_DB', 'true').lower() in ('1', 'true', 'yes'))
     app.config.setdefault('DB_MIGRATIONS_DIR', os.environ.get('DB_MIGRATIONS_DIR', os.path.join(os.path.dirname(__file__), 'migrations', 'sql')))
 
@@ -83,9 +91,18 @@ def create_app(test_config=None):
     if test_config is None:
         # load the instance config, if it exists, when not testing
         app.config.from_pyfile('config.py', silent=True)
+        environment_secret = os.environ.get('SECRET_KEY')
+        if environment_secret and len(environment_secret) >= 32:
+            app.config['SECRET_KEY'] = environment_secret
     else:
         # load the test config if passed in
         app.config.from_mapping(test_config)
+
+    secret_key = app.config.get('SECRET_KEY')
+    if not isinstance(secret_key, str) or len(secret_key) < 32:
+        raise RuntimeError(
+            'Configura SECRET_KEY con al menos 32 caracteres aleatorios en el entorno o en instance/config.py.'
+        )
 
     # ensure the instance folder exists
     try:
@@ -103,6 +120,7 @@ def create_app(test_config=None):
     from . import subscriptions
     from . import config
     from . import automation
+    from . import auth
     from .automation.services.worker import (
         process_paid_subscription_reactivations,
         process_subscription_billing,
@@ -115,7 +133,37 @@ def create_app(test_config=None):
     app.register_blueprint(subscriptions.subscriptions_bp, url_prefix='/subscriptions')
     app.register_blueprint(config.config_bp, url_prefix='/config')
     app.register_blueprint(automation.automation_bp, url_prefix='/automation')
+    app.register_blueprint(auth.auth_bp, url_prefix='/auth')
     app.config.setdefault('AUTOMATION_REFERENCE_DATE', os.environ.get('AUTOMATION_REFERENCE_DATE'))
+
+    @app.context_processor
+    def inject_auth_template_values():
+        return {'csrf_token': auth.csrf_token}
+
+    @app.before_request
+    def load_authenticated_user():
+        g.current_user = None
+        if request.endpoint in {'auth.login', 'auth.setup', 'static'}:
+            return None
+
+        user_id = session.get('user_id')
+        session_version = session.get('session_version')
+        if user_id is None or session_version is None:
+            return redirect(url_for('auth.login', next=request.full_path.rstrip('?')))
+
+        from .auth.users import get_user_by_id
+
+        user = get_user_by_id(user_id)
+        if (
+            user is None
+            or not user['is_active']
+            or user['session_version'] != session_version
+        ):
+            session.clear()
+            return redirect(url_for('auth.login', next=request.full_path.rstrip('?')))
+
+        g.current_user = user
+        return None
 
     if app.config.get('AUTO_INIT_DB', True):
         with app.app_context():
@@ -145,6 +193,35 @@ def create_app(test_config=None):
                 result['already_applied'],
             )
         )
+
+    @app.cli.command('create-admin')
+    def create_admin_command():
+        bootstrap_database(db)
+        from .auth.users import create_user, validate_user_details
+        from werkzeug.security import generate_password_hash
+
+        username = click.prompt('Usuario administrador').strip().lower()
+        display_name = click.prompt('Nombre para mostrar').strip()
+        password = click.prompt('Contrasena (minimo 4 caracteres)', hide_input=True)
+        password_confirmation = click.prompt('Confirma la contrasena', hide_input=True)
+
+        validation_error = validate_user_details(username, display_name, password)
+        if validation_error:
+            raise click.ClickException(validation_error)
+        if password != password_confirmation:
+            raise click.ClickException('Las contrasenas no coinciden.')
+
+        result = create_user(
+            username=username,
+            display_name=display_name,
+            password_hash=generate_password_hash(password),
+            is_admin=True,
+        )
+        if result == 'duplicate':
+            raise click.ClickException('Ya existe una cuenta con ese nombre de usuario.')
+        if not result:
+            raise click.ClickException('No fue posible crear el administrador; revisa los registros de la aplicacion.')
+        click.echo('Cuenta administradora creada.')
 
     @app.cli.command('check-overdue-subscriptions')
     def check_overdue_subscriptions_command():

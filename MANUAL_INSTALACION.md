@@ -53,10 +53,13 @@ La cadena de conexion por defecto esta definida en el proyecto, pero en instalac
 Ejemplo de `instance/config.py`:
 
 ```python
-SECRET_KEY = 'cambia-esta-clave'
+SECRET_KEY = 'pega_aqui_una_clave_aleatoria_de_al_menos_32_caracteres'
 SQLALCHEMY_DATABASE_URI = 'postgresql://usuario:clave@localhost:5432/tu_base'
 AUTO_INIT_DB = True
+SESSION_COOKIE_SECURE = True  # usar True cuando el sitio este publicado por HTTPS
 ```
+
+Puedes generar la clave con `python -c "import secrets; print(secrets.token_urlsafe(48))"`. La aplicacion rechaza claves menores de 32 caracteres.
 
 ## 6. Crear tablas en el esquema genius
 
@@ -76,7 +79,21 @@ Ese comando hace lo siguiente:
 - Aplica las migraciones `V*.sql` pendientes
 - Registra cada migracion en `genius.schema_migrations`
 
-## 7. Automatizaciones
+## 7. Inicio de sesion y usuarios
+
+Configura `SECRET_KEY` con un valor aleatorio y privado en `instance/config.py` o en el entorno antes de iniciar la aplicacion. No uses una clave de desarrollo. Si la aplicacion se publica mediante HTTPS, configura tambien `SESSION_COOKIE_SECURE = True`.
+
+Los instaladores `bootstrap_install.bat` y `full_install_isp_pay` generan y guardan una clave aleatoria cuando no se proporciona una. Si ya existe una configuracion con una clave corta, reemplazala por una de al menos 32 caracteres antes de iniciar la aplicacion.
+
+Despues de aplicar las migraciones, abre la aplicacion: si no hay cuentas, se mostrara el formulario de registro para crear el primer administrador. Esa ruta se bloquea en cuanto la primera cuenta queda guardada. Como alternativa, puedes crear el administrador desde una consola:
+
+```bat
+flask --app flaskr create-admin
+```
+
+El comando solicita usuario, nombre y contrasena de forma interactiva; no hay credenciales iniciales predeterminadas. Las contrasenas nuevas deben tener al menos 4 caracteres. Inicia sesion en ISP PAY y administra las cuentas desde **Configuracion > Usuarios**. Solo los administradores pueden crear, actualizar, bloquear, activar o eliminar usuarios. No se permite bloquear, eliminar o degradar al ultimo administrador activo.
+
+## 8. Automatizaciones
 
 La aplicacion ya trae dos procesos de automatizacion:
 
@@ -90,7 +107,7 @@ Uso recomendado:
 - `check-overdue-subscriptions`: suspende suscripciones vencidas y crea la cuenta por cobrar.
 - `check-paid-subscriptions`: reactiva la suscripcion cuando la cuenta por cobrar vinculada queda totalmente pagada.
 
-## 8. Opcion automatica con un solo comando
+## 9. Opcion automatica con un solo comando
 
 Si prefieres automatizar la instalacion, usa el script:
 
@@ -98,7 +115,7 @@ Si prefieres automatizar la instalacion, usa el script:
 
 Ese script instala dependencias, aplica migraciones y deja la base lista.
 
-## 9. Opcion totalmente automatizada con configuracion incluida
+## 10. Opcion totalmente automatizada con configuracion incluida
 
 Si quieres que el instalador tambien cree `instance/config.py`, usa preferentemente:
 
@@ -133,7 +150,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\full_install_isp_pay.ps1
 ```
 
-## 10. Verificacion final
+## 11. Verificacion final
 
 Despues de instalar, valida que las tablas y vistas existan:
 
@@ -143,11 +160,12 @@ SELECT to_regclass('genius.subscription_receivable_link');
 SELECT to_regclass('genius.subscription_reactivation_queue');
 SELECT to_regclass('genius.automation_event_log');
 SELECT to_regclass('genius.v_subscription_receivable_audit');
+SELECT to_regclass('genius.app_users');
 ```
 
 Tambien puedes probar el panel web y el menu de automatizaciones.
 
-## 11. Despliegue en produccion
+## 12. Despliegue en produccion
 
 Para produccion, ejecuta los comandos desde una consola con acceso al entorno virtual y programa las tareas del sistema operativo para llamar:
 

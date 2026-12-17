@@ -1,5 +1,5 @@
 Param(
-    [string]$SecretKey = $(if ($env:SECRET_KEY) { $env:SECRET_KEY } else { 'dev' }),
+    [string]$SecretKey = $(if ($env:SECRET_KEY) { $env:SECRET_KEY } else { [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }),
     [string]$DbHost = $(if ($env:DB_HOST) { $env:DB_HOST } else { 'localhost' }),
     [string]$DbPort = $(if ($env:DB_PORT) { $env:DB_PORT } else { '5432' }),
     [string]$DbName = $(if ($env:DB_NAME) { $env:DB_NAME } else { 'cadm_geniusnet' }),

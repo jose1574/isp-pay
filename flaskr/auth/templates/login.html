@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Iniciar sesión - ISP PAY</title>
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <link href="{{ url_for('static', filename='styles.css') }}" rel="stylesheet">
+  </head>
+  <body>
+    <main class="container min-vh-100 d-flex align-items-center justify-content-center">
+      <section class="card app-card shadow-sm w-100" style="max-width: 430px;">
+        <div class="card-body p-4 p-md-5">
+          <h1 class="h3 mb-2">ISP PAY</h1>
+          <p class="text-secondary mb-4">Ingresa con tu cuenta de usuario.</p>
+          {% with messages = get_flashed_messages(with_categories=true) %}
+          {% for category, message in messages %}
+          <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+          {% endfor %}
+          {% endwith %}
+          <form method="post" action="{{ url_for('auth.login', next=next_url) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <div class="mb-3">
+              <label class="form-label" for="username">Usuario</label>
+              <input class="form-control" id="username" name="username" autocomplete="username" required autofocus>
+            </div>
+            <div class="mb-4">
+              <label class="form-label" for="password">Contraseña</label>
+              <input class="form-control" type="password" id="password" name="password" autocomplete="current-password" required>
+            </div>
+            <button class="btn btn-primary w-100" type="submit">Iniciar sesión</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

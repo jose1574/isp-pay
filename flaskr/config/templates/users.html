@@ -1,0 +1,112 @@
+{% extends 'base.html' %}
+
+{% block title %}Usuarios{% endblock %}
+
+{% block header %}
+<p class="h1 pb-4 page-title">Configuración de usuarios</p>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid pb-4">
+  <section class="card app-card mb-4">
+    <div class="card-body">
+      <h2 class="h5 mb-3">Crear usuario</h2>
+      <form method="post" action="{{ url_for('config.create_config_user') }}" class="row g-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="col-md-3">
+          <label class="form-label" for="new-username">Usuario</label>
+          <input class="form-control" id="new-username" name="username" maxlength="64" required>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label" for="new-display-name">Nombre</label>
+          <input class="form-control" id="new-display-name" name="display_name" maxlength="120" required>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label" for="new-password">Contraseña</label>
+          <input class="form-control" type="password" id="new-password" name="password" minlength="4" maxlength="128" autocomplete="new-password" required>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label" for="new-password-confirmation">Confirmar contraseña</label>
+          <input class="form-control" type="password" id="new-password-confirmation" name="password_confirmation" minlength="4" maxlength="128" autocomplete="new-password" required>
+        </div>
+        <div class="col-md-1 d-flex align-items-end">
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="new-is-admin" name="is_admin">
+            <label class="form-check-label" for="new-is-admin">Admin</label>
+          </div>
+        </div>
+        <div class="col-md-1 d-flex align-items-end">
+          <button class="btn btn-primary w-100" type="submit">Crear</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="card app-card">
+    <div class="card-body">
+      <h2 class="h5 mb-3">Usuarios registrados</h2>
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead>
+            <tr>
+              <th>Usuario</th>
+              <th>Nombre</th>
+              <th>Rol</th>
+              <th>Nueva contraseña</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for user in users %}
+            <tr>
+              <td>
+                <form id="update-user-{{ user.user_id }}" method="post" action="{{ url_for('config.update_config_user', user_id=user.user_id) }}"></form>
+                <input form="update-user-{{ user.user_id }}" type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input form="update-user-{{ user.user_id }}" class="form-control" aria-label="Usuario" name="username" maxlength="64" value="{{ user.username }}" required>
+              </td>
+              <td>
+                <input form="update-user-{{ user.user_id }}" class="form-control" aria-label="Nombre" name="display_name" maxlength="120" value="{{ user.display_name }}" required>
+              </td>
+              <td>
+                <div class="form-check">
+                  <input form="update-user-{{ user.user_id }}" class="form-check-input" type="checkbox" name="is_admin" id="admin-{{ user.user_id }}" {% if user.is_admin %}checked{% endif %}>
+                  <label class="form-check-label" for="admin-{{ user.user_id }}">Administrador</label>
+                </div>
+              </td>
+              <td>
+                <input form="update-user-{{ user.user_id }}" class="form-control" type="password" name="password" minlength="4" maxlength="128" autocomplete="new-password" placeholder="Opcional" aria-label="Nueva contraseña">
+              </td>
+              <td>
+                <span class="badge text-bg-{{ 'success' if user.is_active else 'secondary' }}">
+                  {{ 'Activo' if user.is_active else 'Bloqueado' }}
+                </span>
+              </td>
+              <td>
+                <div class="d-flex flex-wrap gap-2">
+                  <button class="btn btn-sm btn-primary" type="submit" form="update-user-{{ user.user_id }}">Guardar</button>
+                  <form method="post" action="{{ url_for('config.toggle_config_user', user_id=user.user_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="is_active" value="{{ 'false' if user.is_active else 'true' }}">
+                    <button class="btn btn-sm btn-outline-warning" type="submit" {% if user.user_id == g.current_user.user_id %}disabled{% endif %}>
+                      {{ 'Bloquear' if user.is_active else 'Activar' }}
+                    </button>
+                  </form>
+                  <form method="post" action="{{ url_for('config.delete_config_user', user_id=user.user_id) }}" onsubmit="return confirm('¿Eliminar este usuario?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn btn-sm btn-outline-danger" type="submit" {% if user.user_id == g.current_user.user_id %}disabled{% endif %}>Eliminar</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="text-center text-secondary">No hay usuarios registrados.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="form-text mb-0">Las contraseñas nunca se muestran y se guardan mediante hash.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}

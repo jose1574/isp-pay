@@ -1,10 +1,17 @@
 import importlib
+import os
+import re
 import unittest
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
-from flaskr import create_app
+os.environ['AUTO_INIT_DB'] = 'false'
+os.environ['SECRET_KEY'] = 'unit-test-session-secret-with-at-least-32-characters'
+
+from flaskr import create_app, db
+from sqlalchemy import text
+from werkzeug.security import generate_password_hash
 
 
 routes_module = importlib.import_module('flaskr.installations.routes')
@@ -41,9 +48,60 @@ class InstallationLeasesTest(unittest.TestCase):
             {
                 'AUTO_INIT_DB': False,
                 'SQLALCHEMY_DATABASE_URI': 'sqlite:///:memory:',
+                'SECRET_KEY': 'test-only-secret-key-0123456789x',
+                'TESTING': True,
             }
         )
+        with app.app_context():
+            db.session.execute(text("ATTACH DATABASE ':memory:' AS genius"))
+            db.session.execute(
+                text(
+                    """
+                    CREATE TABLE genius.app_users (
+                        user_id INTEGER PRIMARY KEY,
+                        username VARCHAR(64) NOT NULL,
+                        display_name VARCHAR(120) NOT NULL,
+                        password_hash VARCHAR(255) NOT NULL,
+                        is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+                        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                        session_version INTEGER NOT NULL DEFAULT 1,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+            )
+            db.session.execute(
+                text(
+                    """
+                    INSERT INTO genius.app_users (
+                        user_id, username, display_name, password_hash, is_admin
+                    ) VALUES (1, 'test-admin', 'Test Admin', :password_hash, TRUE)
+                    """
+                ),
+                {'password_hash': generate_password_hash('a-secure-test-password')},
+            )
+            db.session.commit()
         cls.client = app.test_client()
+        login_page = cls.client.get('/auth/login').get_data(as_text=True)
+        csrf_token = re.search(r'name="csrf_token" value="([^"]+)"', login_page).group(1)
+        response = cls.client.post(
+            '/auth/login',
+            data={
+                'csrf_token': csrf_token,
+                'username': 'test-admin',
+                'password': 'a-secure-test-password',
+            },
+        )
+        if response.status_code != 302:
+            raise AssertionError('Could not authenticate test admin.')
+
+    @classmethod
+    def tearDownClass(cls):
+        app = cls.client.application
+        with app.app_context():
+            db.session.remove()
+            db.engine.dispose()
 
     def test_lease_list_keeps_results_when_a_router_fails(self):
         routers = [

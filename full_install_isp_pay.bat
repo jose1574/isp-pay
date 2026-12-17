@@ -5,7 +5,6 @@ cd /d "%~dp0"
 rem ------------------------------------------------------------
 rem Configuracion por variables de entorno o valores por defecto
 rem ------------------------------------------------------------
-if not defined SECRET_KEY set "SECRET_KEY=dev"
 if not defined DB_HOST set "DB_HOST=localhost"
 if not defined DB_PORT set "DB_PORT=5432"
 if not defined DB_NAME set "DB_NAME=cadm_geniusnet"
@@ -48,6 +47,14 @@ if not exist "%PYTHON_EXE%" (
 	echo No se pudo crear o localizar el entorno virtual.
 	pause
 	exit /b 1
+)
+
+if not defined SECRET_KEY (
+	for /f "delims=" %%K in ('"%PYTHON_EXE%" -c "import secrets; print(secrets.token_urlsafe(48))"') do set "SECRET_KEY=%%K"
+)
+if not defined SECRET_KEY (
+	echo No se pudo generar SECRET_KEY.
+	goto :error
 )
 
 echo ==============================================

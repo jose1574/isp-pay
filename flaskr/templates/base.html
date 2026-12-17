@@ -77,6 +77,9 @@
                 <li><a class="dropdown-item" href="{{ url_for('config.config_routers') }}">Routers</a></li>
                 <li><a class="dropdown-item" href="{{ url_for('config.config_nodos') }}">Nodos</a></li>
                 <li><a class="dropdown-item" href="{{ url_for('config.config_nap') }}">Cajas NAP</a></li>
+                {% if g.current_user and g.current_user.is_admin %}
+                <li><a class="dropdown-item {% if request.endpoint == 'config.config_users' %}active{% endif %}" href="{{ url_for('config.config_users') }}">Usuarios</a></li>
+                {% endif %}
               </ul>
             </li>
 
@@ -84,6 +87,15 @@
               <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('automation.') %}active{% endif %}" href="{{ url_for('automation.automation') }}">Automatizaciones</a>
             </li>
           </ul>
+          {% if g.current_user %}
+          <div class="d-flex align-items-center gap-3">
+            <span class="navbar-text">{{ g.current_user.display_name }}</span>
+            <form method="post" action="{{ url_for('auth.logout') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-outline-light btn-sm" type="submit">Cerrar sesión</button>
+            </form>
+          </div>
+          {% endif %}
         </div>
       </div>
     </nav>
