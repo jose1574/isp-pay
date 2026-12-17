@@ -8,6 +8,7 @@ from flaskr import create_app
 
 
 routes_module = importlib.import_module('flaskr.installations.routes')
+subscriptions_routes_module = importlib.import_module('flaskr.subscriptions.routes')
 
 
 class FakeMikroTik:
@@ -88,9 +89,40 @@ class InstallationLeasesTest(unittest.TestCase):
         self.assertIn('Cliente Uno', page)
         self.assertIn('installation?code=C1&amp;installation_id=17', page)
         self.assertIn('installation?mode=new&amp;mac_address=00:11:22:33:44:55', page)
+        self.assertIn('data-lease-url="/installations/installation?code=C1&amp;installation_id=17"', page)
+        self.assertIn('data-lease-url="/installations/installation?mode=new&amp;mac_address=00:11:22:33:44:55"', page)
+        self.assertIn('id="lease-page-size"', page)
+        self.assertIn('<option value="10" selected>10</option>', page)
+        self.assertIn('id="lease-assignment-filter"', page)
+        self.assertIn('<option value="assigned">Asignados</option>', page)
+        self.assertIn('<option value="unassigned">Sin asignar</option>', page)
+        self.assertIn('id="lease-pagination"', page)
+        self.assertNotIn('Filtrar por router', page)
+        self.assertNotIn('Filtrar por MAC', page)
+        self.assertNotIn('Filtrar por comment', page)
         self.assertIn('00:11:22:33:44:55', page)
         self.assertIn('Router B', page)
         self.assertIn('router timeout', page)
+
+    def test_subscriptions_client_modal_filters_while_typing(self):
+        with (
+            patch.object(subscriptions_routes_module, 'get_clients_count', return_value=1) as count_clients,
+            patch.object(
+                subscriptions_routes_module,
+                'get_clients',
+                return_value=[
+                    SimpleNamespace(code='C4', description='Cliente Cuatro', phone='456')
+                ],
+            ) as get_clients,
+        ):
+            response = self.client.get('/subscriptions/modal_clients?q=Cliente')
+
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('hx-trigger="submit, input delay:300ms"', page)
+        self.assertIn('value="Cliente"', page)
+        count_clients.assert_called_once_with(search='Cliente')
+        get_clients.assert_called_once_with(page=1, per_page=10, search='Cliente')
 
     def test_selected_mac_survives_new_installation_and_client_search(self):
         mac_address = 'AA:BB:CC:DD:EE:FF'
@@ -140,6 +172,7 @@ class InstallationLeasesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('mode=new', page)
         self.assertIn(f'mac_address={mac_address}', page)
+        self.assertIn('hx-trigger="submit, input delay:300ms"', page)
 
     def test_assigned_lease_opens_existing_installation_with_saved_values(self):
         installation = SimpleNamespace(

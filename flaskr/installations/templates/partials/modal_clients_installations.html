@@ -13,6 +13,7 @@
                     hx-get="{{ url_for('installations.modal_clients') }}"
                     hx-target="#modal_clients_container"
                     hx-swap="innerHTML"
+                    hx-trigger="submit, input delay:300ms"
                 >
                     <input type="hidden" name="page" value="1">
                     <input type="hidden" name="per_page" value="{{ per_page }}">
@@ -27,7 +28,6 @@
                             value="{{ q if q else '' }}"
                             aria-label="Buscar cliente en modal"
                             aria-describedby="modal-search-label"
-                            hx-trigger="keyup changed delay:300ms"
                         >
                         <button class="btn btn-outline-primary" type="submit">Filtrar</button>
                     </div>

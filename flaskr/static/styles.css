@@ -104,25 +104,6 @@ button,
 	background: rgba(83, 163, 255, 0.22);
 }
 
-.lease-filter-menu {
-	min-width: 18rem;
-	max-height: 22rem;
-	overflow-y: auto;
-}
-
-.lease-filter-options {
-	max-height: 14rem;
-	overflow-y: auto;
-}
-
-.lease-filter-option {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	padding: 0.2rem 0.35rem;
-	overflow-wrap: anywhere;
-}
-
 .dashboard-shell {
 	padding-bottom: 2.4rem;
 }
