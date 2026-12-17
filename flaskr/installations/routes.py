@@ -1,12 +1,15 @@
 import base64
+import re
 
 from flask import render_template, request, url_for, flash, redirect, current_app
 from . import installations_bp
+from flaskr import conn_mikrotik
 from werkzeug.utils import secure_filename
 
 from flaskr.clients.services.querys import get_clients, get_clients_count, get_client
 from flaskr.config.services.querys import get_routes
 from .services.querys import (
+    get_installation_mac_assignments,
     get_installations,
     get_installations_by_client,
     get_installations_count,
@@ -25,7 +28,90 @@ from .services.querys import (
 )
 
 
-def _build_installation_context(client_code, client=None, installation_id=None, new_mode=False):
+def _collect_router_leases():
+    routes = get_routes()
+    assigned_installations = {
+        row['normalized_mac']: row
+        for row in get_installation_mac_assignments()
+        if row['normalized_mac']
+    }
+    leases = []
+    router_errors = []
+
+    for route in routes:
+        router_name = route.identity or route.description or route.ip_address
+        try:
+            mikrotik = conn_mikrotik(route.correlative)
+        except ValueError as error:
+            message = str(error)
+            router_errors.append({'router': router_name, 'message': message})
+            current_app.logger.warning('No se pudieron consultar leases de %s: %s', router_name, message)
+            continue
+
+        router_leases, success = mikrotik.query('/ip/dhcp-server/lease')
+        if not success:
+            message = str(router_leases)
+            router_errors.append({'router': router_name, 'message': message})
+            current_app.logger.warning('No se pudieron consultar leases de %s: %s', router_name, message)
+            continue
+
+        if isinstance(router_leases, dict):
+            router_leases = [router_leases]
+        if not isinstance(router_leases, list):
+            message = 'Respuesta invalida del MikroTik al consultar leases DHCP.'
+            router_errors.append({'router': router_name, 'message': message})
+            current_app.logger.warning('No se pudieron consultar leases de %s: %s', router_name, message)
+            continue
+
+        invalid_lease_count = 0
+        for lease in router_leases:
+            if not isinstance(lease, dict):
+                invalid_lease_count += 1
+                continue
+
+            mac_address = str(lease.get('mac-address') or '').strip()
+            normalized_mac = re.sub(r'[^0-9a-f]', '', mac_address.lower())
+            if not normalized_mac:
+                invalid_lease_count += 1
+                continue
+
+            assigned_installation = assigned_installations.get(normalized_mac)
+            leases.append(
+                {
+                    'router_name': router_name,
+                    'router_is_active': route.is_active,
+                    'mac_address': mac_address,
+                    'comment': str(lease.get('comment') or '').strip(),
+                    'assigned_installation_id': (
+                        assigned_installation['installation_id'] if assigned_installation else None
+                    ),
+                    'assigned_client_code': (
+                        assigned_installation['client_code'] if assigned_installation else None
+                    ),
+                    'assigned_client_name': (
+                        assigned_installation['client_name'] if assigned_installation else None
+                    ),
+                }
+            )
+
+        if invalid_lease_count:
+            message = (
+                f'Se omitieron {invalid_lease_count} lease(s) sin direccion MAC valida '
+                'o con respuesta invalida.'
+            )
+            router_errors.append({'router': router_name, 'message': message})
+            current_app.logger.warning('Respuesta parcial de leases de %s: %s', router_name, message)
+
+    return leases, router_errors, len(routes)
+
+
+def _build_installation_context(
+    client_code,
+    client=None,
+    installation_id=None,
+    new_mode=False,
+    initial_mac_address='',
+):
     installations = get_installations_by_client(client_code) if client_code else []
     routes = get_routes()
     installation = None
@@ -85,7 +171,19 @@ def _build_installation_context(client_code, client=None, installation_id=None, 
         'media_urls': media_urls,
         'show_form': bool(new_mode or installation),
         'new_mode': bool(new_mode),
+        'initial_mac_address': initial_mac_address,
     }
+
+
+@installations_bp.route('/leases')
+def leases():
+    lease_rows, router_errors, router_count = _collect_router_leases()
+    return render_template(
+        'leases.html',
+        leases=lease_rows,
+        router_errors=router_errors,
+        router_count=router_count,
+    )
 
 
 @installations_bp.route('/')
@@ -128,6 +226,7 @@ def installation():
     code = request.args.get('code')
     raw_installation_id = (request.args.get('installation_id') or '').strip()
     new_mode = (request.args.get('mode') or '').strip().lower() == 'new'
+    initial_mac_address = (request.args.get('mac_address') or '').strip()
     installation_id = None
     if raw_installation_id:
         try:
@@ -136,7 +235,13 @@ def installation():
             installation_id = None
 
     client = get_client(code) if code else None
-    context = _build_installation_context(client.code if client else code, client=client, installation_id=installation_id, new_mode=new_mode)
+    context = _build_installation_context(
+        client.code if client else code,
+        client=client,
+        installation_id=installation_id,
+        new_mode=new_mode,
+        initial_mac_address=initial_mac_address,
+    )
 
     return render_template(
         'installation.html',
@@ -154,6 +259,7 @@ def installation():
         media_urls=context['media_urls'],
         show_form=context['show_form'],
         new_mode=context['new_mode'],
+        initial_mac_address=context['initial_mac_address'],
     )
 
 
@@ -161,6 +267,7 @@ def installation():
 def search_client():
     raw_code = request.args.get('code') or ''
     code = raw_code.strip()
+    initial_mac_address = (request.args.get('mac_address') or '').strip()
 
     # Permite buscar aunque el usuario escriba puntos o guiones en la cedula.
     normalized_code = ''.join(ch for ch in code if ch.isalnum())
@@ -182,6 +289,7 @@ def search_client():
             media_urls={},
             show_form=False,
             new_mode=False,
+            initial_mac_address=initial_mac_address,
         )
 
     client = get_client(code)
@@ -189,7 +297,12 @@ def search_client():
         client = get_client(normalized_code)
 
     if client:
-        context = _build_installation_context(client.code, client=client)
+        context = _build_installation_context(
+            client.code,
+            client=client,
+            new_mode=bool(initial_mac_address),
+            initial_mac_address=initial_mac_address,
+        )
 
         if request.headers.get('HX-Request') == 'true':
             return render_template(
@@ -208,6 +321,7 @@ def search_client():
                 media_urls=context['media_urls'],
                 show_form=context['show_form'],
                 new_mode=context['new_mode'],
+                initial_mac_address=context['initial_mac_address'],
             )
 
         return render_template(
@@ -226,6 +340,7 @@ def search_client():
             media_urls=context['media_urls'],
             show_form=context['show_form'],
             new_mode=context['new_mode'],
+            initial_mac_address=context['initial_mac_address'],
         )
 
     flash("Cliente no encontrado, ingrese datos para crear un nuevo cliente", "warning")
@@ -233,7 +348,14 @@ def search_client():
         return (
             '',
             204,
-            {'HX-Redirect': url_for('installations.installation', code=code)}
+            {
+                'HX-Redirect': url_for(
+                    'installations.installation',
+                    code=code,
+                    mode='new' if initial_mac_address else None,
+                    mac_address=initial_mac_address or None,
+                )
+            }
         )
 
     return render_template(
@@ -252,6 +374,7 @@ def search_client():
         media_urls={},
         show_form=False,
         new_mode=False,
+        initial_mac_address=initial_mac_address,
     )
 
 
@@ -260,6 +383,7 @@ def get_installation_form():
     code = (request.args.get('code') or '').strip()
     raw_installation_id = (request.args.get('installation_id') or '').strip()
     new_mode = (request.args.get('mode') or '').strip().lower() == 'new'
+    initial_mac_address = (request.args.get('mac_address') or '').strip()
 
     if not code:
         return render_template(
@@ -278,6 +402,7 @@ def get_installation_form():
             media_urls={},
             show_form=False,
             new_mode=False,
+            initial_mac_address=initial_mac_address,
         )
 
     installation_id = None
@@ -288,7 +413,13 @@ def get_installation_form():
             installation_id = None
 
     client = get_client(code)
-    context = _build_installation_context(code, client=client, installation_id=installation_id, new_mode=new_mode)
+    context = _build_installation_context(
+        code,
+        client=client,
+        installation_id=installation_id,
+        new_mode=new_mode,
+        initial_mac_address=initial_mac_address,
+    )
     return render_template(
         'partials/installation_form.html',
         code=code,
@@ -305,6 +436,7 @@ def get_installation_form():
         media_urls=context['media_urls'],
         show_form=context['show_form'],
         new_mode=context['new_mode'],
+        initial_mac_address=context['initial_mac_address'],
     )
 
 
@@ -573,6 +705,7 @@ def remove_installation():
 @installations_bp.route('/modal_clients', methods=['GET'])
 def modal_clients():
     q = (request.args.get('q') or '').strip()
+    initial_mac_address = (request.args.get('mac_address') or '').strip()
 
     try:
         page = int(request.args.get('page', 1))
@@ -602,4 +735,5 @@ def modal_clients():
         per_page=per_page,
         total_pages=total_pages,
         total_clients=total_clients,
+        initial_mac_address=initial_mac_address,
     )

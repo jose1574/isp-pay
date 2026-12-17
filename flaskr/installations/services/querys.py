@@ -5,6 +5,23 @@ from flask import current_app
 from flaskr import db
 
 
+def get_installation_mac_assignments():
+    return db.session.execute(
+        text(
+            """
+            SELECT
+                regexp_replace(lower(i.mac_address), '[^0-9a-f]', '', 'g') AS normalized_mac,
+                i.id AS installation_id,
+                i.client_code,
+                COALESCE(c.description, '') AS client_name
+            FROM genius.installations i
+            LEFT JOIN public.clients c ON c.code = i.client_code
+            WHERE i.mac_address IS NOT NULL
+            """
+        )
+    ).mappings().all()
+
+
 def _has_no_installation_column() -> bool:
     exists = db.session.execute(
         text(

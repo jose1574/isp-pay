@@ -1,0 +1,221 @@
+{% extends 'base.html' %}
+
+{% block title %}Lista de Consesiones{% endblock %}
+
+{% block header %}
+  <p class="h1 pb-4 page-title">Lista de Consesiones</p>
+{% endblock %}
+
+{% block content %}
+<div class="container mt-3">
+  <p class="text-body-secondary">Seleccione una dirección MAC para iniciar el registro de una instalación.</p>
+
+  {% if router_errors %}
+  <div class="alert alert-warning" role="alert">
+    <p class="fw-bold mb-2">No se pudieron consultar todos los routers:</p>
+    <ul class="mb-0">
+      {% for error in router_errors %}
+      <li><strong>{{ error.router }}</strong>: {{ error.message }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if router_count == 0 %}
+  <div class="alert alert-info" role="status">No hay routers registrados.</div>
+  {% endif %}
+
+  <div class="d-flex align-items-center gap-2 flex-wrap mb-3">
+    <div class="input-group" style="max-width: 420px;">
+      <span class="input-group-text">Buscar</span>
+      <input
+        id="lease-global-search"
+        type="search"
+        class="form-control"
+        placeholder="Buscar por MAC o comment"
+        aria-label="Buscar leases por MAC o comment"
+      >
+      <button id="lease-clear-search" class="btn btn-outline-secondary" type="button">Limpiar</button>
+    </div>
+    <small id="lease-result-count" class="text-body-secondary"></small>
+  </div>
+
+  <div class="table-responsive">
+    <table id="leases-table" class="table table-hover align-middle">
+      <thead>
+        <tr>
+          <th>
+            Router
+            <div class="dropdown d-inline-block">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Filtrar por router">Filtrar</button>
+              <div class="dropdown-menu app-dropdown-menu lease-filter-menu" data-filter-menu="router">
+                <input class="form-control form-control-sm mb-2" type="search" placeholder="Buscar router" aria-label="Buscar opciones de router" data-filter-search="router">
+                <div class="lease-filter-options" data-filter-options="router"></div>
+                <button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-clear-filter="router">Limpiar filtro</button>
+              </div>
+            </div>
+          </th>
+          <th>
+            Dirección MAC
+            <div class="dropdown d-inline-block">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Filtrar por MAC">Filtrar</button>
+              <div class="dropdown-menu app-dropdown-menu lease-filter-menu" data-filter-menu="mac">
+                <input class="form-control form-control-sm mb-2" type="search" placeholder="Buscar MAC" aria-label="Buscar opciones de MAC" data-filter-search="mac">
+                <div class="lease-filter-options" data-filter-options="mac"></div>
+                <button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-clear-filter="mac">Limpiar filtro</button>
+              </div>
+            </div>
+          </th>
+          <th>
+            Comment
+            <div class="dropdown d-inline-block">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Filtrar por comment">Filtrar</button>
+              <div class="dropdown-menu app-dropdown-menu lease-filter-menu" data-filter-menu="comment">
+                <input class="form-control form-control-sm mb-2" type="search" placeholder="Buscar comment" aria-label="Buscar opciones de comment" data-filter-search="comment">
+                <div class="lease-filter-options" data-filter-options="comment"></div>
+                <button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-clear-filter="comment">Limpiar filtro</button>
+              </div>
+            </div>
+          </th>
+          <th>Asignación</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for lease in leases %}
+        <tr
+          data-lease-row
+          data-router="{{ lease.router_name }}"
+          data-mac="{{ lease.mac_address }}"
+          data-comment="{{ lease.comment }}"
+        >
+          <td>
+            {{ lease.router_name }}
+            {% if not lease.router_is_active %}
+            <span class="badge text-bg-secondary">Inactivo</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if lease.assigned_installation_id %}
+            <a href="{{ url_for('installations.installation', code=lease.assigned_client_code, installation_id=lease.assigned_installation_id) }}">{{ lease.mac_address }}</a>
+            {% else %}
+            <a href="{{ url_for('installations.installation', mode='new', mac_address=lease.mac_address) }}">{{ lease.mac_address }}</a>
+            {% endif %}
+          </td>
+          <td>{{ lease.comment if lease.comment else '-' }}</td>
+          <td>
+            {% if lease.assigned_client_code %}
+            <span class="badge text-bg-info">Ya asignada</span>
+            {{ lease.assigned_client_code }}{% if lease.assigned_client_name %} - {{ lease.assigned_client_name }}{% endif %}
+            {% else %}
+            <span class="badge text-bg-success">Sin asignar</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="4" class="text-center text-body-secondary py-3">No se encontraron leases para mostrar.</td>
+        </tr>
+        {% endfor %}
+        <tr id="lease-no-match" hidden>
+          <td colspan="4" class="text-center text-body-secondary py-3">No hay leases que coincidan con los filtros.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const table = document.getElementById('leases-table');
+    const rows = Array.from(table.querySelectorAll('[data-lease-row]'));
+    const searchInput = document.getElementById('lease-global-search');
+    const resultCount = document.getElementById('lease-result-count');
+    const noMatchRow = document.getElementById('lease-no-match');
+    const filterColumns = ['router', 'mac', 'comment'];
+
+    const getValue = (row, column) => (row.dataset[column] || '').trim();
+
+    function applyFilters() {
+      const search = searchInput.value.trim().toLocaleLowerCase();
+      const selectedValues = new Map(
+        filterColumns.map((column) => [
+          column,
+          new Set(
+            Array.from(document.querySelectorAll(`[data-filter-options="${column}"] input:checked`))
+              .map((input) => input.value)
+          )
+        ])
+      );
+      let visibleCount = 0;
+
+      rows.forEach((row) => {
+        const mac = getValue(row, 'mac');
+        const comment = getValue(row, 'comment');
+        const matchesSearch = !search
+          || mac.toLocaleLowerCase().includes(search)
+          || comment.toLocaleLowerCase().includes(search);
+        const matchesColumns = filterColumns.every((column) => selectedValues.get(column).has(getValue(row, column)));
+        const visible = matchesSearch && matchesColumns;
+        row.hidden = !visible;
+        if (visible) visibleCount += 1;
+      });
+
+      noMatchRow.hidden = rows.length === 0 || visibleCount > 0;
+      resultCount.textContent = `Mostrando ${visibleCount} de ${rows.length} leases`;
+    }
+
+    filterColumns.forEach((column) => {
+      const optionsContainer = document.querySelector(`[data-filter-options="${column}"]`);
+      const values = Array.from(new Set(rows.map((row) => getValue(row, column))))
+        .sort((left, right) => left.localeCompare(right));
+
+      values.forEach((value, index) => {
+        const label = document.createElement('label');
+        label.className = 'form-check lease-filter-option';
+        label.dataset.filterLabel = value.toLocaleLowerCase();
+
+        const checkbox = document.createElement('input');
+        checkbox.className = 'form-check-input';
+        checkbox.type = 'checkbox';
+        checkbox.value = value;
+        checkbox.checked = true;
+        checkbox.id = `lease-filter-${column}-${index}`;
+        checkbox.addEventListener('change', applyFilters);
+
+        const text = document.createElement('span');
+        text.className = 'form-check-label';
+        text.textContent = value || '(Vacío)';
+
+        label.append(checkbox, text);
+        optionsContainer.appendChild(label);
+      });
+
+      const filterSearch = document.querySelector(`[data-filter-search="${column}"]`);
+      filterSearch.addEventListener('input', () => {
+        const value = filterSearch.value.trim().toLocaleLowerCase();
+        optionsContainer.querySelectorAll('.lease-filter-option').forEach((option) => {
+          option.hidden = !option.dataset.filterLabel.includes(value);
+        });
+      });
+
+      document.querySelector(`[data-clear-filter="${column}"]`).addEventListener('click', () => {
+        optionsContainer.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+          checkbox.checked = true;
+        });
+        filterSearch.value = '';
+        optionsContainer.querySelectorAll('.lease-filter-option').forEach((option) => {
+          option.hidden = false;
+        });
+        applyFilters();
+      });
+    });
+
+    searchInput.addEventListener('input', applyFilters);
+    document.getElementById('lease-clear-search').addEventListener('click', () => {
+      searchInput.value = '';
+      applyFilters();
+    });
+    applyFilters();
+  })();
+</script>
+{% endblock %}

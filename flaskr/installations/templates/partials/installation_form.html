@@ -1,4 +1,5 @@
 <div id="installation-form-container" class="container">
+    <input type="hidden" id="initial-mac-address" name="mac_address" value="{{ initial_mac_address if initial_mac_address else '' }}">
 
     <p class="h3 mt-2">Buscar Cliente</p>
     <div >
@@ -17,13 +18,14 @@
             hx-trigger="keyup[key=='Enter']"
             hx-target="#installation-form-container"
             hx-swap="outerHTML"
+            hx-include="#initial-mac-address"
             required
             >
             <button 
             class="btn btn-primary" 
             type="button" 
             id="button-addon2"
-            hx-get="{{ url_for('installations.modal_clients') }}"
+            hx-get="{{ url_for('installations.modal_clients', mac_address=initial_mac_address or None) }}"
             hx-trigger="click"
             hx-target="#modal_clients_container"
             >Buscar</button>
@@ -43,7 +45,7 @@
             <button
                 type="button"
                 class="btn btn-sm btn-success"
-                hx-get="{{ url_for('installations.get_installation_form', code=code, mode='new') }}"
+                hx-get="{{ url_for('installations.get_installation_form', code=code, mode='new', mac_address=initial_mac_address or None) }}"
                 hx-target="#installation-form-container"
                 hx-swap="outerHTML"
             >Registrar Nueva instalación</button>
@@ -107,7 +109,7 @@
         <div class="row">
             <div class="col">
                 <label for="mac_address" class="form-label">Dirección MAC</label>
-                <input type="text" id="mac_address" name="mac_address" class="form-control" value="{{ installation.mac_address if installation else '' }}"
+                <input type="text" id="mac_address" name="mac_address" class="form-control" value="{{ installation.mac_address if installation else (initial_mac_address if new_mode else '') }}"
                 {% if not form_enabled %}disabled{% endif %} required>
             </div> 
             <div class="col">
@@ -179,7 +181,7 @@
             <button
                 type="button"
                 class="btn btn-primary m-1"
-                hx-get="{{ url_for('installations.modal_clients') }}"
+                hx-get="{{ url_for('installations.modal_clients', mac_address=initial_mac_address or None) }}"
                 hx-trigger="click"
                 hx-target="#modal_clients_container"
             >Buscar</button>

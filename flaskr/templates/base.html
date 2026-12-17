@@ -48,8 +48,14 @@
               <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('clients.') %}active{% endif %}" href="{{ url_for('clients.clients') }}">Clientes</a>
             </li>
 
-            <li class="nav-item nav-pill-item">
-              <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('installations.') %}active{% endif %}" href="{{ url_for('installations.installations') }}">Instalaciones</a>
+            <li class="nav-item dropdown nav-pill-item">
+              <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('installations.') %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                Instalaciones
+              </a>
+              <ul class="dropdown-menu app-dropdown-menu">
+                <li><a class="dropdown-item {% if request.endpoint == 'installations.installations' %}active{% endif %}" href="{{ url_for('installations.installations') }}">Lista de Instalaciones</a></li>
+                <li><a class="dropdown-item {% if request.endpoint == 'installations.leases' %}active{% endif %}" href="{{ url_for('installations.leases') }}">Lista de Consesiones</a></li>
+              </ul>
             </li>
 
             <li class="nav-item dropdown nav-pill-item">
