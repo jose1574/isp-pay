@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+
+{% block title %}Estatus de servicios{% endblock %}
+
+{% block header %}
+  <p class="h1 pb-4 page-title">Estatus de servicios</p>
+{% endblock %}
+
+{% block content %}
+<div class="container mt-3">
+  <p class="text-body-secondary">
+    Estado registrado en ISP PAY, acceso configurado en MikroTik y conectividad DHCP observada.
+  </p>
+
+  <div id="service-status-results">
+    {% include 'partials/service_status_results.html' %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,177 @@
+<form
+  method="get"
+  action="{{ url_for('subscriptions.service_status') }}"
+  class="d-flex align-items-center gap-2 flex-wrap"
+  hx-get="{{ url_for('subscriptions.service_status') }}"
+  hx-target="#service-status-results"
+  hx-swap="innerHTML"
+  hx-trigger="submit, keyup changed delay:300ms from:#service-status-search-q, change from:#service-status-mismatch"
+>
+  <input type="hidden" name="page" value="1">
+  <input type="hidden" name="per_page" value="{{ per_page }}">
+<div class="d-flex align-items-center gap-2">
+  <label class="form-label mb-0" for="service-status-mismatch">Mostrar</label>
+  <select
+    class="form-select form-select-sm"
+    id="service-status-mismatch"
+    name="mismatch"
+    aria-label="Filtrar diferencias entre ISP PAY y MikroTik"
+  >
+    <option value="all" {% if mismatch == 'all' %}selected{% endif %}>Todos los servicios</option>
+    <option value="router_enabled_app_inactive" {% if mismatch == 'router_enabled_app_inactive' %}selected{% endif %}>
+      MikroTik habilitado e ISP PAY inactivo
+    </option>
+  </select>
+</div>
+  <div class="input-group input-group-sm" style="max-width: 520px;">
+    <span class="input-group-text" id="service-status-search-label">Buscar</span>
+    <input
+      type="text"
+      id="service-status-search-q"
+      name="q"
+      class="form-control"
+      placeholder="Cliente, instalación, plan, MAC o router"
+      value="{{ q }}"
+      aria-label="Buscar estatus de servicios"
+      aria-describedby="service-status-search-label"
+    >
+    <button class="btn btn-outline-primary" type="submit">Filtrar</button>
+  </div>
+  {% if q %}
+  <a
+    class="btn btn-sm btn-outline-secondary"
+    hx-get="{{ url_for('subscriptions.service_status', per_page=per_page, mismatch=mismatch) }}"
+    hx-target="#service-status-results"
+    hx-swap="innerHTML"
+    href="{{ url_for('subscriptions.service_status', per_page=per_page, mismatch=mismatch) }}"
+  >Limpiar</a>
+  {% endif %}
+</form>
+
+{% for error in router_errors %}
+<div class="alert alert-warning mt-3 mb-0" role="alert">
+  No se pudo consultar el router #{{ error.route_id }}: {{ error.message }}
+</div>
+{% endfor %}
+
+<div class="table-responsive mt-3">
+  <table class="table table-hover align-middle">
+    <thead>
+      <tr>
+        <th>Cliente</th>
+        <th>Instalación / MAC</th>
+        <th>Plan</th>
+        <th>Estado ISP PAY</th>
+        <th>Estado en MikroTik</th>
+        <th>Conexión</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for subscription in subscriptions %}
+      <tr>
+        <td>
+          <div>{{ subscription.client_name or '-' }}</div>
+          <small class="text-body-secondary">{{ subscription.client_code or '-' }}</small>
+        </td>
+        <td>
+          {% if subscription.installation is not none %}
+            <div>{{ subscription.installation_no_installation or ('#' ~ subscription.installation) }}</div>
+            <small class="text-body-secondary">{{ subscription.installation_mac_address or 'Sin MAC registrada' }}</small>
+          {% else %}
+            <span class="text-body-secondary">Sin instalación</span>
+          {% endif %}
+        </td>
+        <td>
+          <div>{{ subscription.plan_code or '-' }}</div>
+          {% if subscription.plan_description %}
+          <small class="text-body-secondary">{{ subscription.plan_description }}</small>
+          {% endif %}
+        </td>
+        <td><span class="badge text-bg-secondary">{{ subscription.subscription_status_label }}</span></td>
+        <td>
+          <span class="badge {% if subscription.router_status == 'Habilitado' %}text-bg-success{% elif subscription.router_status == 'Bloqueado' %}text-bg-danger{% elif subscription.router_status == 'No disponible' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">
+            {{ subscription.router_status }}
+          </span>
+          {% if subscription.route_id %}
+          <small class="d-block text-body-secondary">Router #{{ subscription.route_id }}</small>
+          {% endif %}
+        </td>
+        <td>
+          <span class="badge {% if subscription.network_status == 'Conectado' %}text-bg-success{% elif subscription.network_status == 'Desconectado' %}text-bg-danger{% elif subscription.network_status == 'No disponible' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">
+            {{ subscription.network_status }}
+          </span>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="6" class="text-center text-muted">No hay suscripciones que coincidan con el filtro.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="d-flex justify-content-between align-items-center mt-3">
+  <small class="text-body-secondary">Mostrando {{ subscriptions|length }} de {{ total_subscriptions }} suscripciones</small>
+  <small class="text-body-secondary">Página {{ page }} de {{ total_pages }}</small>
+</div>
+
+{% set start_page = page - 2 if page - 2 > 1 else 1 %}
+{% set end_page = page + 2 if page + 2 < total_pages else total_pages %}
+<nav aria-label="Paginación del estatus de servicios" class="mt-2">
+  <ul class="pagination mb-0">
+    <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+      <a
+        class="page-link"
+        hx-get="{{ url_for('subscriptions.service_status', page=1, per_page=per_page, q=q, mismatch=mismatch) }}"
+        hx-target="#service-status-results"
+        hx-swap="innerHTML"
+        href="{{ url_for('subscriptions.service_status', page=1, per_page=per_page, q=q, mismatch=mismatch) }}"
+      >Primera</a>
+    </li>
+    <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+      <a
+        class="page-link"
+        hx-get="{{ url_for('subscriptions.service_status', page=page-1, per_page=per_page, q=q, mismatch=mismatch) }}"
+        hx-target="#service-status-results"
+        hx-swap="innerHTML"
+        href="{{ url_for('subscriptions.service_status', page=page-1, per_page=per_page, q=q, mismatch=mismatch) }}"
+      >Anterior</a>
+    </li>
+    {% if start_page > 1 %}
+    <li class="page-item disabled"><span class="page-link">...</span></li>
+    {% endif %}
+    {% for p in range(start_page, end_page + 1) %}
+    <li class="page-item {% if p == page %}active{% endif %}">
+      <a
+        class="page-link"
+        hx-get="{{ url_for('subscriptions.service_status', page=p, per_page=per_page, q=q, mismatch=mismatch) }}"
+        hx-target="#service-status-results"
+        hx-swap="innerHTML"
+        href="{{ url_for('subscriptions.service_status', page=p, per_page=per_page, q=q, mismatch=mismatch) }}"
+      >{{ p }}</a>
+    </li>
+    {% endfor %}
+    {% if end_page < total_pages %}
+    <li class="page-item disabled"><span class="page-link">...</span></li>
+    {% endif %}
+    <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+      <a
+        class="page-link"
+        hx-get="{{ url_for('subscriptions.service_status', page=page+1, per_page=per_page, q=q, mismatch=mismatch) }}"
+        hx-target="#service-status-results"
+        hx-swap="innerHTML"
+        href="{{ url_for('subscriptions.service_status', page=page+1, per_page=per_page, q=q, mismatch=mismatch) }}"
+      >Siguiente</a>
+    </li>
+    <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+      <a
+        class="page-link"
+        hx-get="{{ url_for('subscriptions.service_status', page=total_pages, per_page=per_page, q=q, mismatch=mismatch) }}"
+        hx-target="#service-status-results"
+        hx-swap="innerHTML"
+        href="{{ url_for('subscriptions.service_status', page=total_pages, per_page=per_page, q=q, mismatch=mismatch) }}"
+      >Última</a>
+    </li>
+  </ul>
+</nav>

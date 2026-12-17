@@ -1,7 +1,9 @@
 from decimal import Decimal, InvalidOperation
 from datetime import date
+import re
 
-from flask import render_template, request, redirect, url_for, flash
+from flask import current_app, render_template, request, redirect, url_for, flash
+from flaskr import conn_mikrotik
 from flaskr.clients.services.querys import get_clients, get_clients_count, get_client
 
 from . import subscriptions_bp
@@ -30,6 +32,130 @@ STATUS_OPTIONS = [
     'suspendido_temporal',
     'retirado',
 ]
+
+SUBSCRIPTION_STATUS_LABELS = {
+    'activo': 'Activo',
+    'suspendido_por_falta_de_pago': 'Suspendido por falta de pago',
+    'suspendido_temporal': 'Suspendido temporalmente',
+    'retirado': 'Retirado',
+}
+
+
+def _normalize_mac_address(mac_address):
+    return re.sub(r'[^0-9a-f]', '', str(mac_address or '').lower())
+
+
+def _collect_service_statuses(subscriptions):
+    subscription_rows = []
+    route_macs = {}
+    for subscription in subscriptions:
+        row = dict(getattr(subscription, '_mapping', subscription))
+        subscription_rows.append(row)
+        route_id = row.get('route_id')
+        normalized_mac = _normalize_mac_address(row.get('installation_mac_address'))
+        if route_id is not None and normalized_mac:
+            route_macs.setdefault(route_id, set()).add(normalized_mac)
+
+    leases_by_route = {}
+    router_errors = []
+    for route_id in route_macs:
+        try:
+            mikrotik = conn_mikrotik(route_id)
+        except ValueError as error:
+            message = str(error)
+            current_app.logger.warning(
+                'No se pudieron consultar leases para estatus de servicios en router %s: %s',
+                route_id,
+                message,
+            )
+            router_errors.append({'route_id': route_id, 'message': message})
+            continue
+
+        leases, success = mikrotik.query('/ip/dhcp-server/lease')
+        if not success:
+            message = str(leases)
+            current_app.logger.warning(
+                'No se pudieron consultar leases para estatus de servicios en router %s: %s',
+                route_id,
+                message,
+            )
+            router_errors.append({'route_id': route_id, 'message': message})
+            continue
+
+        if isinstance(leases, dict):
+            leases = [leases]
+        if not isinstance(leases, list):
+            message = 'Respuesta invalida del MikroTik al consultar leases DHCP.'
+            current_app.logger.warning(
+                'No se pudieron consultar leases para estatus de servicios en router %s: %s',
+                route_id,
+                message,
+            )
+            router_errors.append({'route_id': route_id, 'message': message})
+            continue
+
+        router_leases = {}
+        for lease in leases:
+            if not isinstance(lease, dict):
+                continue
+            normalized_mac = _normalize_mac_address(lease.get('mac-address'))
+            if normalized_mac in route_macs[route_id]:
+                router_leases[normalized_mac] = lease
+        leases_by_route[route_id] = router_leases
+
+    error_routes = {error['route_id'] for error in router_errors}
+    service_rows = []
+    for row in subscription_rows:
+        route_id = row.get('route_id')
+        normalized_mac = _normalize_mac_address(row.get('installation_mac_address'))
+        if row.get('installation') is None:
+            router_status = 'Sin instalación'
+            network_status = 'No disponible'
+        elif route_id is None:
+            router_status = 'Sin router asignado'
+            network_status = 'No disponible'
+        elif not normalized_mac:
+            router_status = 'Sin MAC registrada'
+            network_status = 'No disponible'
+        elif route_id in error_routes:
+            router_status = 'No disponible'
+            network_status = 'No disponible'
+        else:
+            lease = leases_by_route.get(route_id, {}).get(normalized_mac)
+            if lease is None:
+                router_status = 'Sin lease'
+                network_status = 'Desconectado'
+            else:
+                block_access = lease.get('block-access')
+                block_access_value = (
+                    str(block_access).strip().lower()
+                    if block_access is not None
+                    else ''
+                )
+                if block_access_value in {'yes', 'true', '1'}:
+                    router_status = 'Bloqueado'
+                elif block_access_value in {'no', 'false', '0', ''}:
+                    router_status = 'Habilitado'
+                else:
+                    router_status = 'Desconocido'
+
+                lease_status = str(lease.get('status') or '').strip().lower()
+                if lease_status == 'bound':
+                    network_status = 'Conectado'
+                elif lease_status:
+                    network_status = 'Desconectado'
+                else:
+                    network_status = 'Desconocido'
+
+        row['subscription_status_label'] = SUBSCRIPTION_STATUS_LABELS.get(
+            row.get('status'),
+            row.get('status') or 'Desconocido',
+        )
+        row['router_status'] = router_status
+        row['network_status'] = network_status
+        service_rows.append(row)
+
+    return service_rows, router_errors
 
 
 def _build_subscription_context(client, correlative=None, installation_id=None, new_mode=False):
@@ -119,6 +245,66 @@ def subscriptions():
         per_page=per_page,
         total_pages=total_pages,
         total_subscriptions=total_subscriptions,
+    )
+
+
+@subscriptions_bp.route('/service-status')
+def service_status():
+    q = (request.args.get('q') or '').strip()
+
+    try:
+        page = int(request.args.get('page', 1))
+    except ValueError:
+        page = 1
+
+    try:
+        per_page = int(request.args.get('per_page', 10))
+    except ValueError:
+        per_page = 10
+
+    page = max(1, page)
+    per_page = min(max(5, per_page), 100)
+
+    mismatch = request.args.get('mismatch', 'all')
+    if mismatch not in {'all', 'router_enabled_app_inactive'}:
+        mismatch = 'all'
+
+    if mismatch == 'router_enabled_app_inactive':
+        candidates = get_subscriptions(search=q)
+        service_rows, router_errors = _collect_service_statuses(candidates)
+        filtered_rows = [
+            row
+            for row in service_rows
+            if row.get('router_status') == 'Habilitado'
+            and row.get('status') != 'activo'
+        ]
+        total_subscriptions = len(filtered_rows)
+        total_pages = max(1, (total_subscriptions + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        offset = (page - 1) * per_page
+        service_rows = filtered_rows[offset:offset + per_page]
+    else:
+        total_subscriptions = get_subscriptions_count(search=q)
+        total_pages = max(1, (total_subscriptions + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        subscriptions = get_subscriptions(page=page, per_page=per_page, search=q)
+        service_rows, router_errors = _collect_service_statuses(subscriptions)
+
+    template = (
+        'partials/service_status_results.html'
+        if request.headers.get('HX-Request') == 'true'
+        else 'service_status.html'
+    )
+    return render_template(
+        template,
+        subscriptions=service_rows,
+        router_errors=router_errors,
+        q=q,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+        total_subscriptions=total_subscriptions,
+        mismatch=mismatch,
     )
 
 

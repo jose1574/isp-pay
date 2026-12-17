@@ -65,6 +65,7 @@
               <ul class="dropdown-menu app-dropdown-menu">
                 <li><a class="dropdown-item" href="{{ url_for('subscriptions.subscriptions') }}">Suscripciones</a></li>
                 <li><a class="dropdown-item" href="{{ url_for('subscriptions.plans') }}">Planes</a></li>
+                <li><a class="dropdown-item {% if request.endpoint == 'subscriptions.service_status' %}active{% endif %}" href="{{ url_for('subscriptions.service_status') }}">Estatus de servicios</a></li>
               </ul>
             </li>
 

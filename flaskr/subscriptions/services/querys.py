@@ -255,6 +255,8 @@ def get_subscriptions(page: int | None = None, per_page: int | None = None, sear
                OR s.status ILIKE :search
                OR CAST(s.installation AS TEXT) ILIKE :search
                OR COALESCE({installation_alias_expr}, '') ILIKE :search
+               OR COALESCE(i.mac_address, '') ILIKE :search
+               OR CAST(i.route_id AS TEXT) ILIKE :search
                OR CAST(s.cutoff_day AS TEXT) ILIKE :search
                OR CAST(s.credit_day AS TEXT) ILIKE :search
                OR CAST(s.price_applied AS TEXT) ILIKE :search
@@ -308,6 +310,8 @@ def get_subscriptions_count(search: str | None = None):
                OR s.status ILIKE :search
                OR CAST(s.installation AS TEXT) ILIKE :search
                OR COALESCE({installation_alias_expr}, '') ILIKE :search
+               OR COALESCE(i.mac_address, '') ILIKE :search
+               OR CAST(i.route_id AS TEXT) ILIKE :search
                OR CAST(s.cutoff_day AS TEXT) ILIKE :search
                OR CAST(s.credit_day AS TEXT) ILIKE :search
                OR CAST(s.price_applied AS TEXT) ILIKE :search
