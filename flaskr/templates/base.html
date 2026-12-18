@@ -1,121 +1,124 @@
 <!doctype html>
 <html lang="es" data-bs-theme="dark">
-  <title>{% block title %}{% endblock %} - ISP PAY</title>
-  <script src="https://unpkg.com/htmx.org@1.9.10"></script>
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link
-      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
-      rel="stylesheet"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      href="{{ url_for('static', filename='styles.css') }}"
-      rel="stylesheet"
-    />
-  </head>
-  <body>
-    <nav class="navbar navbar-expand-lg app-navbar sticky-top">
-      <div class="container-fluid app-navbar-container">
-        <a class="navbar-brand d-flex align-items-center app-brand" href="{{ url_for('dashboard.dashboard') }}">
-          <span class="app-brand-badge">
-            <img src="{{ url_for('static', filename='icons/logo.png') }}" alt="Inicio" width="32" height="32" class="rounded">
-          </span>
-          <span class="app-brand-text">ISP PAY</span>
-        </a>
-        <button
-          class="navbar-toggler"
-          type="button"
-          data-bs-toggle="collapse"
-          data-bs-target="#navbarSupportedContent"
-          aria-controls="navbarSupportedContent"
-          aria-expanded="false"
-          aria-label="Toggle navigation"
-        >
-          <span class="navbar-toggler-icon"></span>
-        </button>
-        <div class="collapse navbar-collapse" id="navbarSupportedContent">
-          <ul class="navbar-nav me-auto mb-2 mb-lg-0 nav-pill-list">
-            <li class="nav-item nav-pill-item">
-              <a class="nav-link nav-pill-link {% if request.endpoint == 'dashboard.dashboard' %}active{% endif %}" href="{{ url_for('dashboard.dashboard') }}">Dashboard</a>
-            </li>
+<title>{% block title %}{% endblock %} - ISP PAY</title>
+<script src="https://unpkg.com/htmx.org@1.9.10"></script>
 
-            <li class="nav-item nav-pill-item">
-              <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('clients.') %}active{% endif %}" href="{{ url_for('clients.clients') }}">Clientes</a>
-            </li>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link href="{{ url_for('static', filename='styles.css') }}" rel="stylesheet" />
+</head>
 
-            <li class="nav-item dropdown nav-pill-item">
-              <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('installations.') %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                Instalaciones
-              </a>
-              <ul class="dropdown-menu app-dropdown-menu">
-                <li><a class="dropdown-item {% if request.endpoint == 'installations.installations' %}active{% endif %}" href="{{ url_for('installations.installations') }}">Lista de Instalaciones</a></li>
-                <li><a class="dropdown-item {% if request.endpoint == 'installations.leases' %}active{% endif %}" href="{{ url_for('installations.leases') }}">Lista de Consesiones</a></li>
-              </ul>
-            </li>
+<body>
+  <nav class="navbar navbar-expand-lg app-navbar sticky-top">
+    <div class="container-fluid app-navbar-container">
+      <a class="navbar-brand d-flex align-items-center app-brand" href="{{ url_for('dashboard.dashboard') }}">
+        <span class="app-brand-badge">
+          <img src="{{ url_for('static', filename='icons/logo.png') }}" alt="Inicio" width="32" height="32"
+            class="rounded">
+        </span>
+        <span class="app-brand-text">ISP PAY</span>
+      </a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
+        aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="navbarSupportedContent">
+        <ul class="navbar-nav me-auto mb-2 mb-lg-0 nav-pill-list">
+          <li class="nav-item nav-pill-item">
+            <a class="nav-link nav-pill-link {% if request.endpoint == 'dashboard.dashboard' %}active{% endif %}"
+              href="{{ url_for('dashboard.dashboard') }}">Dashboard</a>
+          </li>
 
-            <li class="nav-item dropdown nav-pill-item">
-              <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('subscriptions.') %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                Servicios
-              </a>
-              <ul class="dropdown-menu app-dropdown-menu">
-                <li><a class="dropdown-item" href="{{ url_for('subscriptions.subscriptions') }}">Suscripciones</a></li>
-                <li><a class="dropdown-item" href="{{ url_for('subscriptions.plans') }}">Planes</a></li>
-                <li><a class="dropdown-item {% if request.endpoint == 'subscriptions.service_status' %}active{% endif %}" href="{{ url_for('subscriptions.service_status') }}">Estatus de servicios</a></li>
-              </ul>
-            </li>
+          <li class="nav-item nav-pill-item">
+            <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('payments.') %}active{% endif %}"
+              href="{{ url_for('payments.receivables') }}">Pago de Servicios</a>
+          </li>
 
-            <li class="nav-item dropdown nav-pill-item">
-              <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('config.') %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                Configuración
-              </a>
-              <ul class="dropdown-menu app-dropdown-menu">
-                <li><a class="dropdown-item" href="{{ url_for('config.config_routers') }}">Routers</a></li>
-                <li><a class="dropdown-item" href="{{ url_for('config.config_nodos') }}">Nodos</a></li>
-                <li><a class="dropdown-item" href="{{ url_for('config.config_nap') }}">Cajas NAP</a></li>
-                {% if g.current_user and g.current_user.is_admin %}
-                <li><a class="dropdown-item {% if request.endpoint == 'config.config_users' %}active{% endif %}" href="{{ url_for('config.config_users') }}">Usuarios</a></li>
-                {% endif %}
-              </ul>
-            </li>
+          <li class="nav-item nav-pill-item">
+            <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('clients.') %}active{% endif %}"
+              href="{{ url_for('clients.clients') }}">Clientes</a>
+          </li>
 
-            <li class="nav-item nav-pill-item">
-              <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('automation.') %}active{% endif %}" href="{{ url_for('automation.automation') }}">Automatizaciones</a>
-            </li>
-          </ul>
-          {% if g.current_user %}
-          <div class="d-flex align-items-center gap-3">
-            <span class="navbar-text">{{ g.current_user.display_name }}</span>
-            <form method="post" action="{{ url_for('auth.logout') }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-outline-light btn-sm" type="submit">Cerrar sesión</button>
-            </form>
-          </div>
-          {% endif %}
+          <li class="nav-item dropdown nav-pill-item">
+            <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('installations.') %}active{% endif %}"
+              href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              Instalaciones
+            </a>
+            <ul class="dropdown-menu app-dropdown-menu">
+              <li><a class="dropdown-item {% if request.endpoint == 'installations.installations' %}active{% endif %}"
+                  href="{{ url_for('installations.installations') }}">Lista de Instalaciones</a></li>
+              <li><a class="dropdown-item {% if request.endpoint == 'installations.leases' %}active{% endif %}"
+                  href="{{ url_for('installations.leases') }}">Lista de Consesiones</a></li>
+            </ul>
+          </li>
+
+          <li class="nav-item dropdown nav-pill-item">
+            <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('subscriptions.') %}active{% endif %}"
+              href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              Servicios
+            </a>
+            <ul class="dropdown-menu app-dropdown-menu">
+              <li><a class="dropdown-item" href="{{ url_for('subscriptions.subscriptions') }}">Suscripciones</a></li>
+              <li><a class="dropdown-item" href="{{ url_for('subscriptions.plans') }}">Planes</a></li>
+              <li><a class="dropdown-item {% if request.endpoint == 'subscriptions.service_status' %}active{% endif %}"
+                  href="{{ url_for('subscriptions.service_status') }}">Estatus de servicios</a></li>
+            </ul>
+          </li>
+          <li class="nav-item nav-pill-item">
+            <a class="nav-link nav-pill-link {% if request.endpoint and request.endpoint.startswith('automation.') %}active{% endif %}"
+              href="{{ url_for('automation.automation') }}">Automatizaciones</a>
+          </li>
+          <li class="nav-item dropdown nav-pill-item">
+            <a class="nav-link dropdown-toggle nav-pill-link {% if request.endpoint and request.endpoint.startswith('config.') %}active{% endif %}"
+              href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              Configuración
+            </a>
+            <ul class="dropdown-menu app-dropdown-menu">
+              <li><a class="dropdown-item" href="{{ url_for('config.config_routers') }}">Routers</a></li>
+              <li><a class="dropdown-item" href="{{ url_for('config.config_nodos') }}">Nodos</a></li>
+              <li><a class="dropdown-item" href="{{ url_for('config.config_nap') }}">Cajas NAP</a></li>
+              {% if g.current_user and g.current_user.is_admin %}
+              <li><a class="dropdown-item {% if request.endpoint == 'config.config_users' %}active{% endif %}"
+                  href="{{ url_for('config.config_users') }}">Usuarios</a></li>
+              {% endif %}
+            </ul>
+          </li>
+
+
+        </ul>
+        {% if g.current_user %}
+        <div class="d-flex align-items-center gap-3">
+          <span class="navbar-text">{{ g.current_user.display_name }}</span>
+          <form method="post" action="{{ url_for('auth.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-outline-light btn-sm" type="submit">Cerrar sesión</button>
+          </form>
         </div>
+        {% endif %}
       </div>
-    </nav>
+    </div>
+  </nav>
 
-    <section class="content">
-      <header>{% block header %}{% endblock %}</header>
-      {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-      <div class="container mt-3">
-        {% for category, message in messages %}
-        <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
-          {{ message }}
-          <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-        </div>
-        {% endfor %}
+  <section class="content">
+    <header>{% block header %}{% endblock %}</header>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="container mt-3">
+      {% for category, message in messages %}
+      <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+        {{ message }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
       </div>
-      {% endif %}
-      {% endwith %}
-      {% block content %}{% endblock %}
-    </section>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
-  </body>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </section>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+
 </html>

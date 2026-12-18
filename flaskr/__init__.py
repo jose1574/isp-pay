@@ -141,6 +141,7 @@ def create_app(test_config=None):
     from . import config
     from . import automation
     from . import auth
+    from . import payments
     from .automation.services.worker import (
         process_paid_subscription_reactivations,
         process_subscription_billing,
@@ -154,6 +155,7 @@ def create_app(test_config=None):
     app.register_blueprint(config.config_bp, url_prefix='/config')
     app.register_blueprint(automation.automation_bp, url_prefix='/automation')
     app.register_blueprint(auth.auth_bp, url_prefix='/auth')
+    app.register_blueprint(payments.payments_bp, url_prefix='/payments')
     app.config.setdefault('AUTOMATION_REFERENCE_DATE', os.environ.get('AUTOMATION_REFERENCE_DATE'))
 
     @app.context_processor

@@ -1,0 +1,589 @@
+{% extends 'base.html' %}
+
+{% block title %}Pagos de servicios{% endblock %}
+
+{% block header %}
+<div class="container py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-end gap-3">
+    <div>
+      <p class="text-uppercase text-secondary small mb-1">Cuentas por cobrar</p>
+      <h1 class="h2 mb-0">Pagos de servicios</h1>
+    </div>
+    <span class="badge text-bg-secondary">{{ total }} cuenta{{ '' if total == 1 else 's' }}</span>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="container pb-5">
+  <form method="get" class="card border-secondary mb-4">
+    <div class="card-body">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-3">
+          <label for="service" class="form-label">Servicio</label>
+          <select id="service" name="service" class="form-select">
+            <option value="internet" {{ 'selected' if service == 'internet' }}>Internet</option>
+            <option value="all" {{ 'selected' if service == 'all' }}>Todos los servicios</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label for="status" class="form-label">Estado de pago</label>
+          <select id="status" name="status" class="form-select">
+            <option value="open" {{ 'selected' if status == 'open' }}>Pendientes y parciales</option>
+            <option value="paid" {{ 'selected' if status == 'paid' }}>Pagadas</option>
+            <option value="all" {{ 'selected' if status == 'all' }}>Todos los estados</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label for="q" class="form-label">Buscar cliente o documento</label>
+          <input id="q" name="q" class="form-control" value="{{ search }}" maxlength="100"
+            placeholder="Nombre, código o número de documento">
+        </div>
+        <div class="col-md-2 d-grid">
+          <button type="submit" class="btn btn-primary">Filtrar</button>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <div class="card border-secondary">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Cliente / servicio</th>
+            <th>Documento</th>
+            <th>Emisión / vencimiento</th>
+            <th class="text-end">Total</th>
+            <th class="text-end">Abonado</th>
+            <th class="text-end">Saldo</th>
+            <th>Estado</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in receivables %}
+          <tr>
+            <td>
+              <div class="fw-semibold">{{ item.client_name or 'Cliente sin nombre' }}</div>
+              <div class="small text-secondary">
+                {{ item.client_code }}
+                {% if item.plan_description %} · {{ item.plan_description }}{% endif %}
+              </div>
+            </td>
+            <td>
+              <div>{{ item.document_no or '—' }}</div>
+              {% if item.description %}<div class="small text-secondary">{{ item.description }}</div>{% endif %}
+            </td>
+            <td>
+              <div>{{ item.emission_date or '—' }}</div>
+              <div class="small text-secondary">Vence: {{ item.expiration_date or '—' }}</div>
+            </td>
+            <td class="text-end text-nowrap">{{ '%.2f'|format(item.total) }} {{ item.coin_symbol or item.coin_code }} ({{ item.coin_code }})</td>
+            <td class="text-end text-nowrap">{{ '%.2f'|format(item.payment_applied) }} {{ item.coin_symbol or item.coin_code }} ({{ item.coin_code }})</td>
+            <td class="text-end text-nowrap fw-semibold">{{ '%.2f'|format(item.balance) }} {{ item.coin_symbol or item.coin_code }} ({{ item.coin_code }})</td>
+            <td>
+              {% if item.payment_status == 'paid' %}
+              <span class="badge text-bg-success">Pagada</span>
+              {% elif item.payment_status == 'partial' %}
+              <span class="badge text-bg-warning">Abono parcial</span>
+              {% else %}
+              <span class="badge text-bg-secondary">Pendiente</span>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              {% if item.balance > 0.01 %}
+              <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal"
+                data-bs-target="#paymentModal"
+                data-pay-url="{{ url_for('payments.pay_receivable', receivable_correlative=item.correlative) }}"
+                data-client="{{ item.client_name or item.client_code }}"
+                data-document="{{ item.document_no or item.correlative }}"
+                data-balance="{{ '%.2f'|format(item.balance) }}"
+                data-coin="{{ item.coin_code or '' }}"
+                data-coin-description="{{ item.coin_description or item.coin_code }}"
+                data-coin-symbol="{{ item.coin_symbol or item.coin_code }}"
+                data-coin-factor-type="{{ item.coin_factor_type or 0 }}"
+                data-coin-sales-aliquot="{{ item.coin_sales_aliquot if item.coin_sales_aliquot is not none else 0 }}">
+                Registrar pago
+              </button>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="8" class="text-center text-secondary py-5">
+              No hay cuentas por cobrar que coincidan con los filtros.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_count > 1 %}
+  <nav class="mt-3" aria-label="Paginación de cuentas por cobrar">
+    <ul class="pagination justify-content-center">
+      <li class="page-item {{ 'disabled' if page <= 1 }}">
+        <a class="page-link"
+          href="{{ url_for('payments.receivables', service=service, status=status, q=search or None, page=page - 1) }}">Anterior</a>
+      </li>
+      <li class="page-item disabled"><span class="page-link">Página {{ page }} de {{ page_count }}</span></li>
+      <li class="page-item {{ 'disabled' if page >= page_count }}">
+        <a class="page-link"
+          href="{{ url_for('payments.receivables', service=service, status=status, q=search or None, page=page + 1) }}">Siguiente</a>
+      </li>
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+
+<div class="modal fade" id="paymentModal" tabindex="-1" aria-labelledby="paymentModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <form method="post" id="paymentForm">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title fs-5" id="paymentModalLabel">Registrar pago</h2>
+            <div class="small text-secondary" id="paymentClient"></div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="service" value="{{ service }}">
+          <input type="hidden" name="status" value="{{ status }}">
+          <input type="hidden" name="q" value="{{ search }}">
+          <input type="hidden" name="page" value="{{ page }}">
+          <input type="hidden" name="payment_coin_code" id="paymentCoinCode">
+          <div class="alert alert-info d-flex justify-content-between align-items-center">
+            <span>Documento <strong id="paymentDocument"></strong> · Saldo pendiente</span>
+            <strong id="paymentBalance"></strong>
+          </div>
+          <div class="mb-3">
+            <label for="paymentCoinSelector" class="form-label">Moneda en la que recibirás el pago</label>
+            <select id="paymentCoinSelector" class="form-select">
+              <option value="">Selecciona una moneda</option>
+              {% for coin in coins %}
+              <option value="{{ coin.code }}" data-symbol="{{ coin.symbol or coin.code }}"
+                data-description="{{ coin.description or coin.code }}"
+                data-factor-type="{{ coin.factor_type }}"
+                data-sales-aliquot="{{ coin.sales_aliquot }}">
+                {{ coin.description }} · {{ coin.symbol or coin.code }} ({{ coin.code }})
+              </option>
+              {% endfor %}
+            </select>
+            <div class="small text-secondary mt-1" id="paymentExchangeRate">
+              Los medios usarán la misma moneda. Por defecto se seleccionan Bolívares (01).
+            </div>
+            <div class="small text-secondary mt-1">
+              Ingresa cada monto en la moneda seleccionada; el equivalente se compara con el saldo pendiente.
+            </div>
+          </div>
+          <div class="small bg-light text-dark border rounded p-2 mb-3 fw-semibold"
+            id="paymentDollarRate" aria-live="polite">
+            Tasa de venta del dólar: no disponible.
+          </div>
+          <p class="text-secondary">Selecciona un medio para agregarlo automáticamente. Puedes combinar varios; el equivalente no puede superar el saldo pendiente.</p>
+          <div class="mb-3">
+            <label for="paymentMethodSelector" class="form-label">Tipo de pago</label>
+            <select id="paymentMethodSelector" class="form-select">
+              <option value="">Selecciona un medio de pago</option>
+              {% for method, label in payment_methods.items() %}
+              <option value="{{ method }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div id="paymentMethodsEmpty" class="border rounded p-3 text-center text-secondary mb-3">
+            Selecciona un tipo de pago para agregarlo e indicar el monto.
+          </div>
+          <div id="paymentRows" class="row g-3"></div>
+          <div class="d-flex justify-content-between border-top mt-4 pt-3">
+            <div>
+              <div>Total recibido</div>
+              <div class="small text-secondary">Equivalente aplicado a la cuenta</div>
+            </div>
+            <div class="text-end">
+              <strong><span id="paymentTotal">0.00</span> <span id="paymentTotalCoin"></span></strong>
+              <div class="small text-secondary">
+                <span id="paymentConvertedTotal">0.00</span> <span id="paymentConvertedCoin"></span>
+              </div>
+            </div>
+          </div>
+          <div class="small text-danger mt-2 d-none" id="paymentAmountError">
+            El equivalente convertido supera el saldo pendiente.
+          </div>
+          <div class="small text-danger mt-2 d-none" id="paymentCurrencyError">
+            No hay una tasa de cambio válida para las monedas seleccionadas.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="submitPayment" disabled>Confirmar pago</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<template id="paymentRowTemplate">
+  <div class="col-12 payment-method-row">
+    <div class="card border-secondary">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <strong class="paymentMethodLabel"></strong>
+          <button type="button" class="btn btn-sm btn-outline-danger removePaymentMethod">Quitar</button>
+        </div>
+        <div class="row g-3 align-items-start">
+          <div class="col-md-5">
+            <label class="form-label">Monto</label>
+            <div class="input-group">
+              <input type="number" class="form-control payment-amount" min="0" step="0.01"
+                inputmode="decimal" placeholder="0.00">
+              <span class="input-group-text paymentCoin"></span>
+            </div>
+          </div>
+          <div class="col-md-7 paymentDetails"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="transferDetailsTemplate">
+  <div class="row g-2">
+    <div class="col-sm-6">
+      <label class="form-label">Referencia (opcional)</label>
+      <input class="form-control" maxlength="80" data-payment-field="transfer_reference">
+    </div>
+    <div class="col-sm-6">
+      <label class="form-label">Banco (opcional)</label>
+      <select class="form-select" data-payment-field="transfer_bank">
+        <option value="">Selecciona un banco</option>
+        {% for bank in banks %}
+        <option value="{{ bank.code }}">{{ bank.description }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+</template>
+
+<template id="debitCardDetailsTemplate">
+  <div class="row g-2">
+    <div class="col-sm-6">
+      <label class="form-label">Referencia (opcional)</label>
+      <input class="form-control" maxlength="80" data-payment-field="debit_card_reference">
+    </div>
+    <div class="col-sm-6">
+      <label class="form-label">Tipo de tarjeta (opcional)</label>
+      <select class="form-select" data-payment-field="debit_card_type">
+        <option value="">Selecciona un tipo</option>
+        {% for card_type in card_types %}
+        <option value="{{ card_type.code }}">{{ card_type.description }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+</template>
+
+<template id="movilPaymentDetailsTemplate">
+  <div class="row g-2">
+    <div class="col-sm-6">
+      <label class="form-label">Referencia (opcional)</label>
+      <input class="form-control" maxlength="80" data-payment-field="movil_payment_reference">
+    </div>
+    <div class="col-sm-6">
+      <label class="form-label">Teléfono (opcional)</label>
+      <input class="form-control" maxlength="30" data-payment-field="movil_payment_phone">
+    </div>
+  </div>
+</template>
+
+<script>
+  (() => {
+    const modal = document.getElementById('paymentModal');
+    const form = document.getElementById('paymentForm');
+    const methodSelector = document.getElementById('paymentMethodSelector');
+    const paymentCoinSelector = document.getElementById('paymentCoinSelector');
+    const paymentCoinCode = document.getElementById('paymentCoinCode');
+    const paymentRows = document.getElementById('paymentRows');
+    const emptyMethodsMessage = document.getElementById('paymentMethodsEmpty');
+    const totalDisplay = document.getElementById('paymentTotal');
+    const convertedTotalDisplay = document.getElementById('paymentConvertedTotal');
+    const submitButton = document.getElementById('submitPayment');
+    const amountError = document.getElementById('paymentAmountError');
+    const currencyError = document.getElementById('paymentCurrencyError');
+    const exchangeRateDisplay = document.getElementById('paymentExchangeRate');
+    const dollarRateDisplay = document.getElementById('paymentDollarRate');
+    let balance = 0;
+    let receivableCoin = '';
+    let receivableSymbol = '';
+    let receivableDescription = '';
+    let receivableFactorType = 0;
+    let receivableSalesAliquot = 0;
+
+    const localRate = (code, factorType, salesAliquot) => {
+      if (code === '01') {
+        return 1;
+      }
+      const rate = Number(salesAliquot);
+      if (!Number.isFinite(rate) || rate <= 0) {
+        return null;
+      }
+      if (Number(factorType) === 1) {
+        return rate;
+      }
+      if (Number(factorType) === 2) {
+        return 1 / rate;
+      }
+      return null;
+    };
+
+    const isDollarCoin = (option) => {
+      const description = `${option.dataset.description || ''} ${option.dataset.symbol || ''}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      return option.value === '02' || /\b(?:usd|dolares?|us dollar)\b/.test(description);
+    };
+
+    const updateDollarRate = () => {
+      const dollar = Array.from(paymentCoinSelector.options).find(isDollarCoin);
+      if (!dollar) {
+        dollarRateDisplay.textContent = 'Tasa de venta del dólar: no disponible.';
+        return;
+      }
+
+      const rate = localRate(
+        dollar.value,
+        dollar.dataset.factorType,
+        dollar.dataset.salesAliquot
+      );
+      if (rate === null) {
+        dollarRateDisplay.textContent = 'Tasa de venta del dólar: no disponible.';
+        return;
+      }
+
+      const baseCoin = paymentCoinSelector.querySelector('option[value="01"]');
+      const baseSymbol = baseCoin?.dataset.symbol || 'BsS';
+      const formattedRate = new Intl.NumberFormat('es-VE', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4,
+      }).format(rate);
+      dollarRateDisplay.textContent = `Tasa de venta del dólar: 1 USD = ${formattedRate} ${baseSymbol}.`;
+    };
+
+    const getConversionRate = () => {
+      const paymentCoin = paymentCoinSelector.selectedOptions[0];
+      if (!paymentCoin || !paymentCoin.value) {
+        return null;
+      }
+      if (paymentCoin.value === receivableCoin) {
+        return 1;
+      }
+      if (paymentCoin.value === '00' || receivableCoin === '00') {
+        return null;
+      }
+      const paymentLocalRate = localRate(
+        paymentCoin.value,
+        paymentCoin.dataset.factorType,
+        paymentCoin.dataset.salesAliquot
+      );
+      const receivableLocalRate = localRate(
+        receivableCoin,
+        receivableFactorType,
+        receivableSalesAliquot
+      );
+      if (!paymentLocalRate || !receivableLocalRate) {
+        return null;
+      }
+      return paymentLocalRate / receivableLocalRate;
+    };
+
+    const roundCurrencyAmount = (amount) => Number(amount.toFixed(2));
+
+    const updateCurrencySummary = () => {
+      const selectedCoin = paymentCoinSelector.selectedOptions[0];
+      const paymentSymbol = selectedCoin?.dataset.symbol || selectedCoin?.value || '';
+      const paymentCode = selectedCoin?.value || '';
+      const paymentDescription = selectedCoin?.dataset.description || paymentCode;
+      const paymentLabel = `${paymentSymbol} (${paymentCode})`;
+      const rate = getConversionRate();
+      paymentCoinCode.value = paymentCoinSelector.value;
+      document.getElementById('paymentTotalCoin').textContent = paymentLabel;
+      document.getElementById('paymentConvertedCoin').textContent =
+        `${receivableSymbol} (${receivableCoin})`;
+      paymentRows.querySelectorAll('.paymentCoin').forEach((element) => {
+        element.textContent = paymentLabel;
+      });
+      if (rate === null) {
+        exchangeRateDisplay.textContent = 'No hay una tasa de cambio válida para estas monedas.';
+      } else if (paymentCoinSelector.value === receivableCoin) {
+        exchangeRateDisplay.textContent =
+          `Sin conversión: ingresa los montos en ${paymentDescription} (${paymentLabel}).`;
+      } else {
+        exchangeRateDisplay.textContent =
+          `1 ${paymentSymbol} (${paymentCode}) = ${rate.toFixed(4)} ${receivableSymbol} (${receivableCoin}).`;
+      }
+      return rate;
+    };
+
+    const updateTotal = () => {
+      const amountInputs = Array.from(paymentRows.querySelectorAll('.payment-amount'));
+      const total = amountInputs.reduce((sum, input) => sum + (Number(input.value) || 0), 0);
+      const rate = updateCurrencySummary();
+      const convertedTotal = rate === null ? 0 : roundCurrencyAmount(total * rate);
+      totalDisplay.textContent = total.toFixed(2);
+      convertedTotalDisplay.textContent = convertedTotal.toFixed(2);
+      const invalidAmount = rate !== null && convertedTotal > roundCurrencyAmount(balance);
+      amountError.classList.toggle('d-none', !invalidAmount);
+      currencyError.classList.toggle('d-none', rate !== null);
+      submitButton.disabled = total <= 0 || rate === null || invalidAmount;
+    };
+
+    const updateMethodControls = () => {
+      emptyMethodsMessage.classList.toggle('d-none', paymentRows.children.length > 0);
+    };
+
+    const addPaymentMethod = () => {
+      const method = methodSelector.value;
+      if (
+        !method
+        || !paymentCoinSelector.value
+        || paymentRows.querySelector(`[data-method="${method}"]`)
+      ) {
+        return;
+      }
+
+      const option = methodSelector.selectedOptions[0];
+      const row = document.getElementById('paymentRowTemplate').content.firstElementChild.cloneNode(true);
+      row.dataset.method = method;
+      row.querySelector('.paymentMethodLabel').textContent = option.textContent;
+      row.querySelector('.payment-amount').dataset.method = method;
+
+      const detailTemplates = {
+        transfer: 'transferDetailsTemplate',
+        debit_card: 'debitCardDetailsTemplate',
+        movil_payment: 'movilPaymentDetailsTemplate',
+      };
+      if (detailTemplates[method]) {
+        row.querySelector('.paymentDetails').append(
+          document.getElementById(detailTemplates[method]).content.cloneNode(true)
+        );
+      }
+
+      row.querySelectorAll('.paymentCoin').forEach((element) => {
+        const selectedCoin = paymentCoinSelector.selectedOptions[0];
+        element.textContent =
+          `${selectedCoin.dataset.symbol || paymentCoinSelector.value} (${paymentCoinSelector.value})`;
+      });
+      row.querySelector('.payment-amount').addEventListener('input', updateTotal);
+      row.querySelector('.removePaymentMethod').addEventListener('click', () => {
+        row.remove();
+        option.disabled = false;
+        updateMethodControls();
+        updateTotal();
+      });
+
+      paymentRows.append(row);
+      option.disabled = true;
+      methodSelector.value = '';
+      updateMethodControls();
+      updateTotal();
+      row.querySelector('.payment-amount').focus();
+    };
+
+    const appendHiddenField = (name, value) => {
+      const field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = name;
+      field.value = value;
+      field.className = 'generated-payment-field';
+      form.append(field);
+    };
+
+    methodSelector.addEventListener('change', addPaymentMethod);
+    paymentCoinSelector.addEventListener('change', () => {
+      updateMethodControls();
+      updateTotal();
+    });
+    updateDollarRate();
+
+    form.addEventListener('submit', (event) => {
+      form.querySelectorAll('.generated-payment-field').forEach((field) => field.remove());
+      const amountInputs = Array.from(paymentRows.querySelectorAll('.payment-amount'));
+      const total = amountInputs.reduce((sum, input) => sum + (Number(input.value) || 0), 0);
+      const rate = updateCurrencySummary();
+      if (
+        total <= 0
+        || rate === null
+        || roundCurrencyAmount(total * rate) > roundCurrencyAmount(balance)
+      ) {
+        event.preventDefault();
+        updateTotal();
+        return;
+      }
+
+      paymentRows.querySelectorAll('.payment-method-row').forEach((row) => {
+        const amountInput = row.querySelector('.payment-amount');
+        if ((Number(amountInput.value) || 0) <= 0) {
+          return;
+        }
+        appendHiddenField(row.dataset.method, amountInput.value);
+        row.querySelectorAll('[data-payment-field]').forEach((field) => {
+          if (field.value.trim()) {
+            appendHiddenField(field.dataset.paymentField, field.value.trim());
+          }
+        });
+      });
+    });
+
+    modal.addEventListener('show.bs.modal', (event) => {
+      const button = event.relatedTarget;
+      document.getElementById('paymentClient').textContent = button.dataset.client;
+      document.getElementById('paymentDocument').textContent = button.dataset.document;
+      balance = Number(button.dataset.balance);
+      receivableCoin = button.dataset.coin;
+      receivableSymbol = button.dataset.coinSymbol;
+      receivableDescription = button.dataset.coinDescription;
+      receivableFactorType = Number(button.dataset.coinFactorType);
+      receivableSalesAliquot = Number(button.dataset.coinSalesAliquot);
+      document.getElementById('paymentBalance').textContent =
+        `${balance.toFixed(2)} ${receivableSymbol} (${receivableCoin})`;
+      form.reset();
+      paymentRows.innerHTML = '';
+      paymentCoinSelector.querySelectorAll('option[data-account-only="true"]').forEach((option) => {
+        option.remove();
+      });
+      if (!Array.from(paymentCoinSelector.options).some((option) => option.value === receivableCoin)) {
+        const accountCoin = document.createElement('option');
+        accountCoin.value = receivableCoin;
+        accountCoin.textContent = `${receivableDescription} · ${receivableSymbol} (cuenta)`;
+        accountCoin.dataset.symbol = receivableSymbol;
+        accountCoin.dataset.factorType = receivableFactorType;
+        accountCoin.dataset.salesAliquot = receivableSalesAliquot;
+        accountCoin.dataset.accountOnly = 'true';
+        paymentCoinSelector.append(accountCoin);
+      }
+      const defaultPaymentCoin = Array.from(paymentCoinSelector.options)
+        .some((option) => option.value === '01') ? '01' : receivableCoin;
+      paymentCoinSelector.value = defaultPaymentCoin;
+      paymentCoinCode.value = defaultPaymentCoin;
+      methodSelector.querySelectorAll('option').forEach((option) => {
+        option.disabled = false;
+      });
+      methodSelector.value = '';
+      form.action = button.dataset.payUrl;
+      form.querySelector('input[name="csrf_token"]').value = '{{ csrf_token() }}';
+      form.querySelector('input[name="service"]').value = '{{ service }}';
+      form.querySelector('input[name="status"]').value = '{{ status }}';
+      form.querySelector('input[name="q"]').value = {{ search|tojson }};
+      form.querySelector('input[name="page"]').value = '{{ page }}';
+      amountError.classList.add('d-none');
+      currencyError.classList.add('d-none');
+      updateMethodControls();
+      updateTotal();
+    });
+  })();
+</script>
+{% endblock %}
