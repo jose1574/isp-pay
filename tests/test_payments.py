@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
@@ -129,6 +130,7 @@ class PaymentServiceTest(unittest.TestCase):
             result = record_payment(
                 7,
                 {
+                    'payment_date': '2026-02-03',
                     'payment_coin_code': '01',
                     'cash': '6.00',
                     'transfer': '4.00',
@@ -147,6 +149,24 @@ class PaymentServiceTest(unittest.TestCase):
         self.assertEqual(way_to_pay_params['coin_code'], '01')
         self.assertEqual(execute.call_args_list[8].args[1]['type_operation'], 'CASH')
         self.assertEqual(execute.call_args_list[9].args[1]['reference_number'], 'REF-1')
+        self.assertEqual(execute.call_args_list[2].args[1]['emission_date'].isoformat(), '2026-02-03')
+        self.assertEqual(execute.call_args_list[2].args[1]['expiration_date'].isoformat(), '2026-02-03')
+        self.assertEqual(
+            execute.call_args_list[3].args[1],
+            {
+                'main_correlative': 20,
+                'related_correlative': 7,
+                'balance_applied': 10.0,
+                'retention_tax': 0.0,
+                'retention_islr': 0.0,
+                'retention_municipal': 0.0,
+                'module_related': 'RECEIVABLE',
+                'credit_note': 0.0,
+                'percent_discount': 0.0,
+                'discount': 0.0,
+            },
+        )
+        self.assertEqual(execute.call_args_list[8].args[1]['emission_date'].isoformat(), '2026-02-03')
 
     def test_receivables_page_renders_for_an_authenticated_operator(self):
         from flaskr import db
@@ -243,12 +263,32 @@ class PaymentServiceTest(unittest.TestCase):
         self.assertIn('bg-light text-dark', page)
         self.assertIn('data-description="Dólar"', page)
         self.assertIn('paymentMethodSelector', page)
+        self.assertIn('name="payment_date"', page)
+        self.assertIn(f'value="{date.today().isoformat()}"', page)
+        self.assertIn('Fecha de pago', page)
         self.assertIn('Selecciona un medio para agregarlo automáticamente', page)
         self.assertNotIn('id="addPaymentMethod"', page)
         self.assertEqual(page.count('class="form-control payment-amount"'), 1)
         self.assertIn('Registrar pago', page)
         missing_csrf = client.post('/payments/7/pay', data={'cash': '10.00'})
         self.assertEqual(missing_csrf.status_code, 400)
+
+    def test_invalid_payment_date_is_rejected_before_database_changes(self):
+        with self.app.app_context(), \
+                patch('flaskr.payments.services.db.session.execute') as execute, \
+                patch('flaskr.payments.services.db.session.rollback') as rollback:
+            with self.assertRaises(PaymentValidationError):
+                record_payment(
+                    7,
+                    {
+                        'payment_date': '2026-02-30',
+                        'payment_coin_code': '01',
+                        'cash': '10.00',
+                    },
+                )
+
+        execute.assert_not_called()
+        rollback.assert_called_once()
 
     def test_overpayment_rolls_back_before_creating_payment_documents(self):
         invoice = {
@@ -279,7 +319,11 @@ class PaymentServiceTest(unittest.TestCase):
                 patch('flaskr.payments.services.db.session.commit') as commit, \
                 patch('flaskr.payments.services.db.session.rollback') as rollback:
             with self.assertRaises(PaymentValidationError):
-                record_payment(7, {'payment_coin_code': '01', 'cash': '2.01'})
+                record_payment(7, {
+                    'payment_date': '2026-02-03',
+                    'payment_coin_code': '01',
+                    'cash': '2.01',
+                })
 
         self.assertEqual(execute.call_count, 2)
         commit.assert_not_called()
@@ -321,7 +365,11 @@ class PaymentServiceTest(unittest.TestCase):
                 patch('flaskr.payments.services.db.session.commit') as commit, \
                 patch('flaskr.payments.services.db.session.rollback') as rollback:
             with self.assertRaises(SQLAlchemyError):
-                record_payment(7, {'payment_coin_code': '01', 'cash': '10.00'})
+                record_payment(7, {
+                    'payment_date': '2026-02-03',
+                    'payment_coin_code': '01',
+                    'cash': '10.00',
+                })
 
         self.assertEqual(execute.call_count, 4)
         commit.assert_not_called()
@@ -357,7 +405,11 @@ class PaymentServiceTest(unittest.TestCase):
                 patch('flaskr.payments.services.db.session.commit') as commit, \
                 patch('flaskr.payments.services.db.session.rollback') as rollback:
             with self.assertRaises(PaymentValidationError):
-                record_payment(7, {'payment_coin_code': '02', 'cash': '1.00'})
+                record_payment(7, {
+                    'payment_date': '2026-02-03',
+                    'payment_coin_code': '02',
+                    'cash': '1.00',
+                })
 
         self.assertEqual(execute.call_count, 2)
         commit.assert_not_called()
@@ -429,7 +481,11 @@ class PaymentServiceTest(unittest.TestCase):
                 patch('flaskr.payments.services.db.session.rollback') as rollback:
             result = record_payment(
                 7,
-                {'payment_coin_code': '02', 'cash': '1.00'},
+                {
+                    'payment_date': '2026-02-03',
+                    'payment_coin_code': '02',
+                    'cash': '1.00',
+                },
             )
 
         self.assertEqual(result['amount'], 1)
@@ -516,7 +572,11 @@ class PaymentServiceTest(unittest.TestCase):
                 patch('flaskr.payments.services.db.session.rollback') as rollback:
             result = record_payment(
                 7,
-                {'payment_coin_code': '01', 'cash': '23483.00'},
+                {
+                    'payment_date': '2026-02-03',
+                    'payment_coin_code': '01',
+                    'cash': '23483.00',
+                },
             )
 
         self.assertEqual(result['applied_amount'], Decimal('25.00'))

@@ -161,6 +161,11 @@
             <strong id="paymentBalance"></strong>
           </div>
           <div class="mb-3">
+            <label for="paymentDate" class="form-label">Fecha de pago</label>
+            <input type="date" class="form-control" id="paymentDate" name="payment_date"
+              value="{{ payment_date }}" required>
+          </div>
+          <div class="mb-3">
             <label for="paymentCoinSelector" class="form-label">Moneda en la que recibirás el pago</label>
             <select id="paymentCoinSelector" class="form-select">
               <option value="">Selecciona una moneda</option>

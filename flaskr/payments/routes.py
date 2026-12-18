@@ -1,3 +1,5 @@
+from datetime import date
+
 from sqlalchemy.exc import SQLAlchemyError
 from flask import current_app, flash, redirect, render_template, request, url_for
 
@@ -47,6 +49,7 @@ def receivables():
         service=service,
         status=status,
         search=search,
+        payment_date=date.today().isoformat(),
         page=page,
         page_count=page_count,
     )

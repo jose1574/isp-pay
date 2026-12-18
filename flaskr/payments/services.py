@@ -69,6 +69,17 @@ def _parse_payment_methods(form):
     return amounts, total
 
 
+def _parse_payment_date(value):
+    raw_value = str(value or '').strip()
+    try:
+        payment_date = date.fromisoformat(raw_value)
+    except ValueError as error:
+        raise PaymentValidationError('Indica una fecha de pago válida.') from error
+    if payment_date.isoformat() != raw_value:
+        raise PaymentValidationError('Indica una fecha de pago válida.')
+    return payment_date
+
+
 def get_receivables(service='internet', status='open', search='', page=1):
     balance_sql = BALANCE_SQL
     conditions = [
@@ -185,6 +196,7 @@ def get_payment_options():
 
 def record_payment(receivable_correlative, form):
     try:
+        payment_date = _parse_payment_date(form.get('payment_date'))
         amounts, payment_total = _parse_payment_methods(form)
         payment_coin_code = (form.get('payment_coin_code') or '').strip()
         if not payment_coin_code:
@@ -317,7 +329,7 @@ def record_payment(receivable_correlative, form):
                 'operation_type': 'PAYMENT',
                 'document_no': '',
                 'control_no': '',
-                'emission_date': date.today(),
+                'emission_date': payment_date,
                 'client_code': receivable['client_code'],
                 'client_name': receivable['client_name'],
                 'client_id': receivable['client_id'],
@@ -325,7 +337,7 @@ def record_payment(receivable_correlative, form):
                 'client_phone': receivable['client_phone'],
                 'client_name_fiscal': 0,
                 'credit_days': 0,
-                'expiration_date': date.today(),
+                'expiration_date': payment_date,
                 'description': f'Pago de CxC {receivable["document_no"] or receivable_correlative}',
                 'comments': '',
                 'seller': '00',
@@ -495,7 +507,7 @@ def record_payment(receivable_correlative, form):
                     'code': '',
                     'phone': detail['phone'],
                     'bank': detail['bank'],
-                    'emission_date': date.today(),
+                    'emission_date': payment_date,
                     'cash': float(amount) if method == 'cash' else 0.0,
                     'bank_account': '',
                     'amount_same_bank': 0.0,
