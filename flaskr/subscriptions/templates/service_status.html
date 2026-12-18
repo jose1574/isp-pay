@@ -26,6 +26,11 @@
       </div>
       <div class="modal-body">
         <h3 class="h6 mb-3" id="service-action-client-name"></h3>
+        {% if mikrotik_read_only %}
+        <div class="alert alert-warning" role="alert">
+          Modo de pruebas de solo lectura: puedes consultar el estado, pero no cambiar el acceso del router.
+        </div>
+        {% endif %}
         <dl class="row mb-3">
           <dt class="col-5">ISP PAY</dt>
           <dd class="col-7" id="service-action-app-status">-</dd>
@@ -90,7 +95,8 @@
       const mismatch = resultsForm ? resultsForm.querySelector('[name="mismatch"]').value : 'all';
       const page = resultsForm ? resultsForm.dataset.currentPage : '1';
       const perPage = resultsForm ? resultsForm.dataset.currentPerPage : '10';
-      const canChangeService = Boolean(row.dataset.routeId && row.dataset.macAddress);
+      const canChangeService = Boolean(row.dataset.routeId && row.dataset.macAddress)
+        && !{{ 'true' if mikrotik_read_only else 'false' }};
 
       modal.querySelectorAll('.service-action-form').forEach(function (form) {
         form.querySelector('[name="route_id"]').value = row.dataset.routeId || '';

@@ -2,7 +2,7 @@ import os
 from datetime import timedelta
 
 import click
-from flask import Flask, g, redirect, request, session, url_for
+from flask import Flask, current_app, g, redirect, request, session, url_for
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import text
 
@@ -64,12 +64,23 @@ def conn_mikrotik(route_id=None):
         password=password,
         use_ssl=use_ssl,
         port=api_port,
+        read_only=current_app.config.get('MIKROTIK_READ_ONLY', False),
     )
     return mk_router
 # Hacemos que el objeto mk_router sea accesible o lo importamos donde se necesite
 
 def create_app(test_config=None):
     from .db_bootstrap import bootstrap_database
+
+    read_only_env = os.environ.get('MIKROTIK_READ_ONLY')
+    if read_only_env is None:
+        environment_read_only = False
+    elif read_only_env.strip().lower() in ('1', 'true', 'yes'):
+        environment_read_only = True
+    elif read_only_env.strip().lower() in ('0', 'false', 'no'):
+        environment_read_only = False
+    else:
+        raise RuntimeError('MIKROTIK_READ_ONLY debe ser true/false, 1/0 o yes/no.')
 
     # create and configure the app
     app = Flask(__name__, instance_relative_config=True)
@@ -85,18 +96,27 @@ def create_app(test_config=None):
         os.environ.get('SESSION_COOKIE_SECURE', 'false').lower() in ('1', 'true', 'yes'),
     )
     app.config.setdefault('AUTO_INIT_DB', os.environ.get('AUTO_INIT_DB', 'true').lower() in ('1', 'true', 'yes'))
+    app.config.setdefault(
+        'MIKROTIK_READ_ONLY',
+        environment_read_only,
+    )
     app.config.setdefault('DB_MIGRATIONS_DIR', os.environ.get('DB_MIGRATIONS_DIR', os.path.join(os.path.dirname(__file__), 'migrations', 'sql')))
 
 
     if test_config is None:
         # load the instance config, if it exists, when not testing
         app.config.from_pyfile('config.py', silent=True)
+        if read_only_env is not None:
+            app.config['MIKROTIK_READ_ONLY'] = environment_read_only
         environment_secret = os.environ.get('SECRET_KEY')
         if environment_secret and len(environment_secret) >= 32:
             app.config['SECRET_KEY'] = environment_secret
     else:
         # load the test config if passed in
         app.config.from_mapping(test_config)
+
+    if not isinstance(app.config['MIKROTIK_READ_ONLY'], bool):
+        raise RuntimeError('MIKROTIK_READ_ONLY debe configurarse como un valor booleano.')
 
     secret_key = app.config.get('SECRET_KEY')
     if not isinstance(secret_key, str) or len(secret_key) < 32:
@@ -138,7 +158,10 @@ def create_app(test_config=None):
 
     @app.context_processor
     def inject_auth_template_values():
-        return {'csrf_token': auth.csrf_token}
+        return {
+            'csrf_token': auth.csrf_token,
+            'mikrotik_read_only': app.config['MIKROTIK_READ_ONLY'],
+        }
 
     @app.before_request
     def load_authenticated_user():
@@ -226,7 +249,13 @@ def create_app(test_config=None):
     @app.cli.command('check-overdue-subscriptions')
     def check_overdue_subscriptions_command():
         # generar cuentas por cobrar en fecha de corte y suspender suscripciones vencidas tras credit days
-        result = process_subscription_billing()
+        from .mikrotik_services import RouterWritesDisabledError
+
+        try:
+            result = process_subscription_billing()
+        except RouterWritesDisabledError as error:
+            raise click.ClickException(str(error)) from error
+
         click.echo(
             'Revision completada | fecha={} | due_procesadas={} | due_creadas={} | overdue_procesadas={} | suspendidas={} | errores={}'.format(
                 result['reference_date'],
@@ -244,7 +273,13 @@ def create_app(test_config=None):
     @app.cli.command('check-paid-subscriptions')
     @click.option('--batch-size', default=100, show_default=True, type=int)
     def check_paid_subscriptions_command(batch_size):
-        result = process_paid_subscription_reactivations(batch_size=batch_size)
+        from .mikrotik_services import RouterWritesDisabledError
+
+        try:
+            result = process_paid_subscription_reactivations(batch_size=batch_size)
+        except RouterWritesDisabledError as error:
+            raise click.ClickException(str(error)) from error
+
         click.echo(
             'Reactivacion por pagos completada | sincronizadas={} | procesadas={} | activadas={} | ya_activas={} | errores={}'.format(
                 result['synced'],
@@ -258,6 +293,10 @@ def create_app(test_config=None):
         for error in result['errors']:
             click.echo(f'ERROR: {error}')
 
+    if app.config['MIKROTIK_READ_ONLY']:
+        app.logger.warning(
+            'ISP PAY iniciado en modo solo lectura para routers: las escrituras y actualizaciones estan bloqueadas.'
+        )
 
     return app
 

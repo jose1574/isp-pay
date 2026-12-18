@@ -3,6 +3,10 @@ from flask import current_app
 from sqlalchemy import text
 
 from flaskr import conn_mikrotik, db
+from flaskr.mikrotik_services import (
+	RouterWritesDisabledError,
+	require_router_writes_enabled,
+)
 from flaskr.subscriptions.services.querys import (
 	create_receivable_for_overdue_subscription,
 	get_due_active_subscriptions,
@@ -187,6 +191,7 @@ def create_due_receivables(reference_date=None):
 
 
 def process_subscription_billing(reference_date=None):
+	require_router_writes_enabled()
 	reference_date = reference_date if reference_date is not None else _get_reference_date()
 	due_result = create_due_receivables(reference_date=reference_date)
 	overdue_result = suspend_overdue_subscriptions(reference_date=reference_date)
@@ -201,6 +206,11 @@ def process_subscription_billing(reference_date=None):
 
 
 def client_activation(mac_address: str, route_id=None, enabled: bool = True):
+	try:
+		require_router_writes_enabled()
+	except RouterWritesDisabledError as error:
+		return False, str(error)
+
 	conn_mk = conn_mikrotik(route_id)
 	if not mac_address:
 		return False, 'La direccion MAC es obligatoria.'
@@ -243,6 +253,7 @@ def client_activation(mac_address: str, route_id=None, enabled: bool = True):
 
 
 def suspend_overdue_subscriptions(reference_date=None):
+	require_router_writes_enabled()
 	reference_date = reference_date if reference_date is not None else _get_reference_date()
 	overdue_subscriptions = get_overdue_active_subscriptions(reference_date=reference_date)
 	processed = 0
@@ -509,6 +520,7 @@ def sync_paid_subscription_reactivation_queue():
 
 
 def process_paid_subscription_reactivations(batch_size: int = 100):
+	require_router_writes_enabled()
 	synced = sync_paid_subscription_reactivation_queue()
 
 	rows = db.session.execute(

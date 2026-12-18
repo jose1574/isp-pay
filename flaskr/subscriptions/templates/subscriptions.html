@@ -78,6 +78,9 @@
           <td>{{ subscription.price_applied if subscription.price_applied is not none else '-' }}</td>
           <td onclick="event.stopPropagation();">
             <div class="d-flex gap-2 flex-wrap">
+              {% if mikrotik_read_only %}
+              <span class="badge text-bg-secondary align-self-center">Router en solo lectura</span>
+              {% else %}
               <form method="post" action="{{ url_for('automation.deactivate_client') }}" class="m-0 p-0">
 
                   <input type="hidden" name="route_id" value="{{ subscription.route_id }}">
@@ -91,6 +94,7 @@
                   <input type="hidden" name="correlative" value="{{ subscription.correlative }}">
                 <button type="submit" class="btn btn-sm btn-success">Activar</button>
               </form>
+              {% endif %}
             </div>
           </td>
         </tr>

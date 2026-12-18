@@ -2,6 +2,7 @@ from flask import render_template, flash, redirect, url_for, request
 from sqlalchemy import text
 
 from flaskr import conn_mikrotik, db
+from flaskr.mikrotik_services import RouterWritesDisabledError
 from flaskr.subscriptions.services.querys import update_subscription_status
 from .services.worker import (
     client_activation,
@@ -150,7 +151,11 @@ def deactivate_client():
 
 @automation_bp.route('/run-overdue-check', methods=['POST'])
 def run_overdue_check():
-    result = process_subscription_billing()
+    try:
+        result = process_subscription_billing()
+    except RouterWritesDisabledError as error:
+        flash(str(error), 'warning')
+        return redirect(url_for('automation.automation'))
 
     if result['suspended']:
         flash(
@@ -175,7 +180,11 @@ def run_overdue_check():
 
 @automation_bp.route('/run-paid-check', methods=['POST'])
 def run_paid_check():
-    result = process_paid_subscription_reactivations()
+    try:
+        result = process_paid_subscription_reactivations()
+    except RouterWritesDisabledError as error:
+        flash(str(error), 'warning')
+        return redirect(url_for('automation.automation'))
 
     if result['activated']:
         flash(

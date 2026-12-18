@@ -56,10 +56,31 @@ Ejemplo de `instance/config.py`:
 SECRET_KEY = 'pega_aqui_una_clave_aleatoria_de_al_menos_32_caracteres'
 SQLALCHEMY_DATABASE_URI = 'postgresql://usuario:clave@localhost:5432/tu_base'
 AUTO_INIT_DB = True
+MIKROTIK_READ_ONLY = False  # True en el entorno de pruebas para bloquear escrituras en routers
 SESSION_COOKIE_SECURE = True  # usar True cuando el sitio este publicado por HTTPS
 ```
 
 Puedes generar la clave con `python -c "import secrets; print(secrets.token_urlsafe(48))"`. La aplicacion rechaza claves menores de 32 caracteres.
+
+### Entorno de pruebas con routers de solo lectura
+
+En el entorno de pruebas configura una base de datos PostgreSQL separada y activa el bloqueo de escrituras a RouterOS en `instance/config.py`:
+
+```python
+SQLALCHEMY_DATABASE_URI = 'postgresql://usuario:clave@localhost:5432/isp_pay_test'
+MIKROTIK_READ_ONLY = True
+```
+
+Tambien puedes activar el bloqueo con la variable de entorno `MIKROTIK_READ_ONLY=true`. En este modo se permiten consultas al router, pero se rechazan las operaciones de activacion/desactivacion. Las automatizaciones de vencidos y pagos quedan bloqueadas por completo, tanto desde la web como desde los comandos CLI, para evitar cambios parciales en la base de pruebas.
+
+Como defensa adicional, registra solamente el CHR de laboratorio en la base de pruebas y crea en ese CHR un usuario API sin permisos de escritura:
+
+```routeros
+/user group add name=isp-pay-read policy=read,api
+/user add name=isp-pay-test group=isp-pay-read password="una-clave-temporal"
+```
+
+No reutilices contrasenas de produccion. Las operaciones normales de escritura en PostgreSQL no quedan bloqueadas por `MIKROTIK_READ_ONLY`; por eso las automatizaciones se deshabilitan en su totalidad y la URI debe apuntar a la base de pruebas.
 
 ## 6. Crear tablas en el esquema genius
 
