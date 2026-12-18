@@ -2,8 +2,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from flask import g, render_template
-from flaskr import conn_mikrotik, create_app
+from flask import g, get_flashed_messages, render_template
+from sqlalchemy import text
+
+from flaskr import conn_mikrotik, create_app, db
 from flaskr.automation import routes as automation_routes
 from flaskr.automation.services import worker
 from flaskr.mikrotik_services import (
@@ -217,6 +219,251 @@ class RouterReadOnlyTest(unittest.TestCase):
         self.assertNotIn('/automation/activate_client/', subscriptions_html)
         self.assertIn('Modo de pruebas de solo lectura', service_status_html)
         self.assertIn('&& !true', service_status_html)
+
+    def test_automation_report_pages_show_their_filtered_history(self):
+        cases = (
+            (
+                '/automation/reports/overdue',
+                automation_routes.overdue_report,
+                'Revisión de vencidos',
+                ('due_subscription_check', 'overdue_subscription_check'),
+            ),
+            (
+                '/automation/reports/paid',
+                automation_routes.paid_report,
+                'Revisión por pagos',
+                ('paid_subscription_reactivation',),
+            ),
+        )
+        for path, view, title, automation_names in cases:
+            with self.subTest(path=path):
+                event = {
+                    'id': 42,
+                    'created_at': '2026-12-18 12:00:00',
+                    'automation_name': automation_names[0],
+                    'action': 'run_summary',
+                    'status': 'success',
+                    'subscription_correlative': None,
+                    'receivable_correlative': None,
+                    'client_code': None,
+                    'message': 'Proceso finalizado correctamente.',
+                }
+                with (
+                    self.app.test_request_context(path),
+                    patch.object(
+                        automation_routes,
+                        'get_recent_automation_events',
+                        return_value=[event],
+                    ) as get_events,
+                ):
+                    g.current_user = None
+                    html = view()
+
+                self.assertIn(title, html)
+                self.assertIn('Proceso finalizado correctamente.', html)
+                self.assertIn('/automation/reports/execution/42', html)
+                self.assertNotIn('/automation/run-overdue-check', html)
+                self.assertNotIn('/automation/run-paid-check', html)
+                get_events.assert_called_once_with(
+                    limit=100,
+                    automation_names=automation_names,
+                    action='run_summary',
+                )
+
+    def test_execution_report_displays_lease_details(self):
+        summary = {
+            'id': 42,
+            'automation_name': 'overdue_subscription_check',
+            'action': 'run_summary',
+            'status': 'success',
+            'message': 'procesadas=1, suspendidas=1',
+            'created_at': '2026-12-18 12:00:00',
+            'route_id': None,
+            'mac_address': None,
+        }
+        event = {
+            'id': 41,
+            'action': 'suspend_subscription',
+            'status': 'success',
+            'message': 'Suscripción suspendida automáticamente.',
+            'created_at': '2026-12-18 11:59:00',
+            'mac_address': 'AA:BB:CC:DD:EE:FF',
+            'route_id': 3,
+            'client_code': 'CLI-01',
+            'subscription_correlative': 101,
+            'receivable_correlative': 501,
+        }
+        class FakeLeaseRouter:
+            def query(self, path):
+                self.path = path
+                return ([{'mac-address': 'AA:BB:CC:DD:EE:FF', 'comment': 'Cliente residencia'}], True)
+
+        router = FakeLeaseRouter()
+        with (
+            self.app.test_request_context('/automation/reports/execution/42'),
+            patch.object(
+                automation_routes,
+                'get_automation_execution_events',
+                return_value=(summary, [event, summary]),
+            ),
+            patch.object(automation_routes, 'conn_mikrotik', return_value=router) as connect_router,
+        ):
+            g.current_user = None
+            html = automation_routes.execution_report(42)
+
+        self.assertIn('Detalle por lease de MikroTik', html)
+        self.assertIn('AA:BB:CC:DD:EE:FF', html)
+        self.assertIn('Cliente residencia', html)
+        self.assertIn('Suspensión de suscripción', html)
+        self.assertIn('Suscripción suspendida automáticamente.', html)
+        self.assertIn('/automation/reports/overdue', html)
+        connect_router.assert_called_once_with(3)
+        self.assertEqual(router.path, '/ip/dhcp-server/lease')
+
+    def test_report_page_offers_its_execution_action_when_writes_are_enabled(self):
+        self.app.config['MIKROTIK_READ_ONLY'] = False
+        try:
+            with (
+                self.app.test_request_context('/automation/reports/overdue'),
+                patch.object(automation_routes, 'get_recent_automation_events', return_value=[]),
+            ):
+                g.current_user = None
+                html = automation_routes.overdue_report()
+        finally:
+            self.app.config['MIKROTIK_READ_ONLY'] = True
+
+        self.assertIn('action="/automation/run-overdue-check"', html)
+        self.assertIn('Ejecutar revisión de vencidos', html)
+
+    def test_automation_event_query_filters_by_automation_names(self):
+        db.session.execute(text("ATTACH DATABASE ':memory:' AS genius"))
+        db.session.execute(
+            text(
+                """
+                CREATE TABLE genius.automation_event_log (
+                    id INTEGER PRIMARY KEY,
+                    automation_name TEXT,
+                    action TEXT,
+                    status TEXT,
+                    message TEXT,
+                    client_code TEXT,
+                    subscription_correlative INTEGER,
+                    receivable_correlative INTEGER,
+                    route_id INTEGER,
+                    mac_address TEXT,
+                    created_at TEXT
+                )
+                """
+            )
+        )
+        for event_id, automation_name, action, mac_address in (
+            (1, 'due_subscription_check', 'create_receivable', None),
+            (2, 'due_subscription_check', 'run_summary', None),
+            (3, 'overdue_subscription_check', 'suspend_subscription', 'AA:BB:CC:DD:EE:FF'),
+            (4, 'overdue_subscription_check', 'run_summary', None),
+            (5, 'paid_subscription_reactivation', 'reactivate_subscription', '11:22:33:44:55:66'),
+            (6, 'paid_subscription_reactivation', 'run_summary', None),
+        ):
+            db.session.execute(
+                text(
+                    """
+                    INSERT INTO genius.automation_event_log (
+                        id, automation_name, action, status, message, mac_address, created_at
+                    )
+                    VALUES (:id, :automation_name, :action, 'success', 'Done', :mac_address, '2026-12-18')
+                    """
+                ),
+                {
+                    'id': event_id,
+                    'automation_name': automation_name,
+                    'action': action,
+                    'mac_address': mac_address,
+                },
+            )
+
+        events = worker.get_recent_automation_events(
+            limit=100,
+            automation_names=('due_subscription_check', 'overdue_subscription_check'),
+            action='run_summary',
+        )
+
+        self.assertEqual(
+            [event['automation_name'] for event in events],
+            ['overdue_subscription_check', 'due_subscription_check'],
+        )
+
+        summary, execution_events = worker.get_automation_execution_events(4)
+        self.assertEqual(summary['automation_name'], 'overdue_subscription_check')
+        self.assertEqual(
+            [event['id'] for event in execution_events],
+            [3, 4],
+        )
+        self.assertEqual(execution_events[0]['mac_address'], 'AA:BB:CC:DD:EE:FF')
+
+    def test_due_receivable_events_keep_the_lease_mac_for_comment_lookup(self):
+        subscription = SimpleNamespace(
+            correlative=101,
+            client_code='CLI-01',
+            route_id=3,
+            installation_mac_address='AA:BB:CC:DD:EE:FF',
+        )
+        with (
+            patch.object(worker, 'get_due_active_subscriptions', return_value=[subscription]),
+            patch.object(worker, 'create_receivable_for_overdue_subscription', return_value=(True, 501)),
+            patch.object(worker, 'log_automation_event') as log_event,
+        ):
+            worker.create_due_receivables(reference_date='2026-12-18')
+
+        self.assertEqual(log_event.call_args_list[0].kwargs['mac_address'], 'AA:BB:CC:DD:EE:FF')
+
+    def test_automation_runs_redirect_to_their_report_with_a_summary(self):
+        cases = (
+            (
+                '/automation/run-overdue-check',
+                automation_routes.run_overdue_check,
+                'automation.overdue_report',
+                '/automation/reports/overdue',
+                {
+                    'reference_date': '2026-12-18',
+                    'due_processed': 2,
+                    'due_created': 1,
+                    'overdue_processed': 1,
+                    'suspended': 1,
+                    'errors': [],
+                },
+                'cuentas creadas=1',
+            ),
+            (
+                '/automation/run-paid-check',
+                automation_routes.run_paid_check,
+                'automation.paid_report',
+                '/automation/reports/paid',
+                {
+                    'synced': 2,
+                    'processed': 1,
+                    'activated': 1,
+                    'already_active': 0,
+                    'errors': [],
+                },
+                'reactivados=1',
+            ),
+        )
+        for path, view, redirect_endpoint, redirect_path, result, summary in cases:
+            with self.subTest(path=path):
+                process = (
+                    'process_subscription_billing'
+                    if redirect_endpoint == 'automation.overdue_report'
+                    else 'process_paid_subscription_reactivations'
+                )
+                with (
+                    self.app.test_request_context(path, method='POST'),
+                    patch.object(automation_routes, process, return_value=result),
+                ):
+                    response = view()
+                    messages = get_flashed_messages(with_categories=True)
+
+                self.assertTrue(response.location.endswith(redirect_path))
+                self.assertIn(summary, messages[0][1])
 
 
 if __name__ == '__main__':

@@ -104,6 +104,15 @@ button,
 	background: rgba(83, 163, 255, 0.22);
 }
 
+.automation-run-row {
+	cursor: pointer;
+}
+
+.automation-run-row:focus {
+	outline: 2px solid rgba(83, 163, 255, 0.7);
+	outline-offset: -2px;
+}
+
 .dashboard-shell {
 	padding-bottom: 2.4rem;
 }

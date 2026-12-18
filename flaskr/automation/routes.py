@@ -1,4 +1,6 @@
-from flask import render_template, flash, redirect, url_for, request
+import re
+
+from flask import abort, render_template, flash, redirect, url_for, request
 from sqlalchemy import text
 
 from flaskr import conn_mikrotik, db
@@ -6,6 +8,7 @@ from flaskr.mikrotik_services import RouterWritesDisabledError
 from flaskr.subscriptions.services.querys import update_subscription_status
 from .services.worker import (
     client_activation,
+    get_automation_execution_events,
     get_recent_automation_events,
     process_paid_subscription_reactivations,
     process_subscription_billing,
@@ -102,6 +105,122 @@ def automation():
     events = get_recent_automation_events(limit=100)
     return render_template('automation.html', info=info, routers_info=routers_info, events=events)
 
+
+@automation_bp.route('/reports/overdue')
+def overdue_report():
+    events = get_recent_automation_events(
+        limit=100,
+        automation_names=('due_subscription_check', 'overdue_subscription_check'),
+        action='run_summary',
+    )
+    return render_template(
+        'automation_report.html',
+        title='Revisión de vencidos',
+        description='Reporte de cuentas por cobrar generadas y suscripciones vencidas revisadas.',
+        run_endpoint='automation.run_overdue_check',
+        events=events,
+    )
+
+
+@automation_bp.route('/reports/paid')
+def paid_report():
+    events = get_recent_automation_events(
+        limit=100,
+        automation_names=('paid_subscription_reactivation',),
+        action='run_summary',
+    )
+    return render_template(
+        'automation_report.html',
+        title='Revisión por pagos',
+        description='Reporte de pagos procesados y suscripciones reactivadas.',
+        run_endpoint='automation.run_paid_check',
+        events=events,
+    )
+
+
+def _normalize_mac_address(mac_address):
+    return re.sub(r'[^0-9a-f]', '', str(mac_address or '').lower())
+
+
+def _attach_lease_comments(events):
+    route_macs = {}
+    for event in events:
+        route_id = event['route_id']
+        normalized_mac = _normalize_mac_address(event['mac_address'])
+        if route_id is not None and normalized_mac:
+            route_macs.setdefault(route_id, set()).add(normalized_mac)
+
+    lease_comments = {}
+    errors = []
+    for route_id, normalized_macs in route_macs.items():
+        try:
+            mikrotik = conn_mikrotik(route_id)
+        except ValueError as error:
+            errors.append(f'Ruta {route_id}: {error}')
+            continue
+
+        leases, success = mikrotik.query('/ip/dhcp-server/lease')
+        if not success:
+            errors.append(f'Ruta {route_id}: {leases}')
+            continue
+
+        if isinstance(leases, dict):
+            leases = [leases]
+        if not isinstance(leases, list):
+            errors.append(f'Ruta {route_id}: respuesta invalida al consultar leases DHCP.')
+            continue
+
+        for lease in leases:
+            if not isinstance(lease, dict):
+                continue
+            normalized_mac = _normalize_mac_address(lease.get('mac-address'))
+            if normalized_mac in normalized_macs:
+                lease_comments[(route_id, normalized_mac)] = str(lease.get('comment') or '').strip()
+
+    detailed_events = []
+    for event in events:
+        details = dict(event)
+        normalized_mac = _normalize_mac_address(event['mac_address'])
+        details['lease_comment'] = lease_comments.get((event['route_id'], normalized_mac))
+        detailed_events.append(details)
+    return detailed_events, errors
+
+
+@automation_bp.route('/reports/execution/<int:summary_id>')
+def execution_report(summary_id):
+    summary, events = get_automation_execution_events(summary_id)
+    if summary is None:
+        abort(404)
+
+    report_details = {
+        'due_subscription_check': (
+            'Generación de cuentas por cobrar',
+            'automation.overdue_report',
+        ),
+        'overdue_subscription_check': (
+            'Revisión y suspensión de vencidos',
+            'automation.overdue_report',
+        ),
+        'paid_subscription_reactivation': (
+            'Revisión y reactivación por pagos',
+            'automation.paid_report',
+        ),
+    }
+    report = report_details.get(summary['automation_name'])
+    if report is None:
+        abort(404)
+
+    events, lease_comment_errors = _attach_lease_comments(events)
+    return render_template(
+        'automation_execution.html',
+        title=report[0],
+        back_endpoint=report[1],
+        summary=summary,
+        events=events,
+        lease_comment_errors=lease_comment_errors,
+    )
+
+
 @automation_bp.route('/activate_client/', methods=['POST'])
 def activate_client():
     raw_correlative = (request.form.get('correlative') or '').strip()
@@ -155,27 +274,23 @@ def run_overdue_check():
         result = process_subscription_billing()
     except RouterWritesDisabledError as error:
         flash(str(error), 'warning')
-        return redirect(url_for('automation.automation'))
+        return redirect(url_for('automation.overdue_report'))
 
-    if result['suspended']:
-        flash(
-            f"Se crearon {result['due_created']} cuenta(s) por cobrar y se suspendieron {result['suspended']} suscripciones vencidas por falta de pago.",
-            'warning',
-        )
-    elif result['due_created']:
-        flash(
-            f"Se crearon {result['due_created']} cuenta(s) por cobrar en fecha de cobro. No hubo suspensiones pendientes.",
-            'success',
-        )
-    elif result['overdue_processed']:
-        flash('Se revisaron suscripciones vencidas, pero no todas pudieron suspenderse.', 'warning')
-    else:
-        flash('No hay cuentas por cobrar por crear ni suscripciones vencidas para suspender en este momento.', 'success')
+    flash(
+        (
+            f"Reporte de ejecución: fecha={result['reference_date']}, "
+            f"cuentas por cobrar procesadas={result['due_processed']}, "
+            f"cuentas creadas={result['due_created']}, "
+            f"suscripciones vencidas revisadas={result['overdue_processed']}, "
+            f"suspendidas={result['suspended']}, errores={len(result['errors'])}."
+        ),
+        'warning' if result['errors'] else 'success',
+    )
 
     for error in result['errors'][:3]:
         flash(error, 'danger')
 
-    return redirect(url_for('automation.automation'))
+    return redirect(url_for('automation.overdue_report'))
 
 
 @automation_bp.route('/run-paid-check', methods=['POST'])
@@ -184,21 +299,18 @@ def run_paid_check():
         result = process_paid_subscription_reactivations()
     except RouterWritesDisabledError as error:
         flash(str(error), 'warning')
-        return redirect(url_for('automation.automation'))
+        return redirect(url_for('automation.paid_report'))
 
-    if result['activated']:
-        flash(
-            f"Se reactivaron {result['activated']} suscripciones con pago completo.",
-            'success',
-        )
-    elif result['processed']:
-        flash('Se procesaron pagos, pero no hubo nuevas reactivaciones.', 'warning')
-    elif result['synced']:
-        flash('Se detectaron pagos completos, pero no hubo nuevas reactivaciones.', 'warning')
-    else:
-        flash('No hay pagos pendientes de procesar para reactivacion.', 'success')
+    flash(
+        (
+            f"Reporte de ejecución: pagos sincronizados={result['synced']}, "
+            f"procesados={result['processed']}, reactivados={result['activated']}, "
+            f"ya activos={result['already_active']}, errores={len(result['errors'])}."
+        ),
+        'warning' if result['errors'] else 'success',
+    )
 
     for error in result['errors'][:3]:
         flash(error, 'danger')
 
-    return redirect(url_for('automation.automation'))
+    return redirect(url_for('automation.paid_report'))

@@ -16,7 +16,7 @@
 		{% endif %}
 
 		<div class="row g-3 mb-3">
-			<div class="col-md-8">
+			<div class="col-12">
 				<div class="border rounded p-3 h-100">
 					<p class="h6 mb-3">Estado de Routers</p>
 					<div class="table-responsive">
@@ -59,20 +59,6 @@
 							</tbody>
 						</table>
 					</div>
-				</div>
-			</div>
-			<div class="col-md-4">
-				<div class="border rounded p-3 h-100 d-flex flex-column justify-content-center gap-2">
-					{% if mikrotik_read_only %}
-					<p class="text-body-secondary mb-0">Las automatizaciones no se ejecutan en este entorno para evitar cambios parciales en la base de pruebas.</p>
-					{% else %}
-					<form method="post" action="{{ url_for('automation.run_overdue_check') }}">
-						<button type="submit" class="btn btn-warning w-100">Ejecutar revision de vencidos</button>
-					</form>
-					<form method="post" action="{{ url_for('automation.run_paid_check') }}">
-						<button type="submit" class="btn btn-success w-100">Ejecutar reactivacion por pagos</button>
-					</form>
-					{% endif %}
 				</div>
 			</div>
 		</div>

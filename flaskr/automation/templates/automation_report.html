@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block header %}
+<p class="h1 pb-4 page-title">{{ title }}</p>
+{% endblock %}
+
+{% block content %}
+<div class="container">
+	<div class="card p-4 mb-4">
+		<div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+			<div>
+				<p class="h4 mb-2">Reporte: {{ title }}</p>
+				<p class="text-body-secondary mb-0">{{ description }}</p>
+			</div>
+			{% if mikrotik_read_only %}
+			<span class="badge text-bg-warning">Modo de solo lectura: ejecución deshabilitada</span>
+			{% else %}
+			<form method="post" action="{{ url_for(run_endpoint) }}">
+				<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+				<button type="submit" class="btn btn-primary">Ejecutar {{ title|lower }}</button>
+			</form>
+			{% endif %}
+		</div>
+	</div>
+
+	<div class="card p-4">
+		<p class="h5 mb-3">Historial de ejecuciones y resultados</p>
+		<div class="table-responsive">
+			<table class="table table-sm table-hover align-middle mb-0">
+				<thead>
+					<tr>
+						<th>Fecha</th>
+						<th>Automatización</th>
+						<th>Estado</th>
+						<th>Resultado</th>
+						<th>Detalle</th>
+					</tr>
+				</thead>
+				<tbody>
+					{% if events %}
+						{% for event in events %}
+							<tr class="automation-run-row" role="link" tabindex="0"
+								data-report-url="{{ url_for('automation.execution_report', summary_id=event.id) }}">
+								<td>{{ event.created_at }}</td>
+								<td>
+									{% if event.automation_name == 'due_subscription_check' %}
+									Generación de cuentas por cobrar
+									{% elif event.automation_name == 'overdue_subscription_check' %}
+									Revisión y suspensión de vencidos
+									{% else %}
+									Revisión y reactivación por pagos
+									{% endif %}
+								</td>
+								<td>
+									{% if event.status == 'success' %}
+									<span class="badge text-bg-success">{{ event.status }}</span>
+									{% elif event.status == 'error' %}
+									<span class="badge text-bg-danger">{{ event.status }}</span>
+									{% else %}
+									<span class="badge text-bg-secondary">{{ event.status }}</span>
+									{% endif %}
+								</td>
+								<td>{{ event.message }}</td>
+								<td><a href="{{ url_for('automation.execution_report', summary_id=event.id) }}">Ver detalle</a></td>
+							</tr>
+						{% endfor %}
+					{% else %}
+						<tr>
+							<td colspan="5" class="text-center text-body-secondary">Todavía no hay ejecuciones registradas para esta revisión.</td>
+						</tr>
+					{% endif %}
+				</tbody>
+			</table>
+		</div>
+	</div>
+</div>
+<script>
+	document.querySelectorAll('.automation-run-row').forEach((row) => {
+		const openReport = () => window.location.assign(row.dataset.reportUrl);
+		row.addEventListener('click', (event) => {
+			if (!event.target.closest('a')) {
+				openReport();
+			}
+		});
+		row.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				openReport();
+			}
+		});
+	});
+</script>
+{% endblock %}

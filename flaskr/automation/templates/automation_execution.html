@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block header %}
+<p class="h1 pb-4 page-title">Detalle de {{ title|lower }}</p>
+{% endblock %}
+
+{% block content %}
+<div class="container">
+	<div class="card p-4 mb-4">
+		<div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+			<div>
+				<p class="h4 mb-2">{{ title }}</p>
+				<p class="text-body-secondary mb-2">Ejecución: {{ summary.created_at }}</p>
+				<p class="mb-0">{{ summary.message }}</p>
+			</div>
+			<a class="btn btn-outline-secondary" href="{{ url_for(back_endpoint) }}">Volver al reporte</a>
+		</div>
+	</div>
+
+	{% if lease_comment_errors %}
+	<div class="alert alert-warning" role="alert">
+		<p class="fw-semibold mb-1">No se pudieron consultar todos los comments de MikroTik.</p>
+		<ul class="mb-0">
+			{% for error in lease_comment_errors %}
+			<li>{{ error }}</li>
+			{% endfor %}
+		</ul>
+	</div>
+	{% endif %}
+
+	<div class="card p-4">
+		<p class="h5 mb-3">Detalle por lease de MikroTik</p>
+		<p class="text-body-secondary">El comment se consulta directamente del lease actual en el router.</p>
+		<div class="table-responsive">
+			<table class="table table-sm table-hover align-middle mb-0">
+				<thead>
+					<tr>
+						<th>Fecha</th>
+						<th>Acción</th>
+						<th>Lease / MAC</th>
+						<th>Comment</th>
+						<th>Ruta</th>
+						<th>Cliente</th>
+						<th>Suscripción</th>
+						<th>CxC</th>
+						<th>Estado</th>
+						<th>Resultado</th>
+					</tr>
+				</thead>
+				<tbody>
+					{% set detail_count = namespace(value=0) %}
+					{% for event in events %}
+						{% if event.action != 'run_summary' %}
+							{% set detail_count.value = detail_count.value + 1 %}
+							<tr>
+								<td>{{ event.created_at }}</td>
+								<td>
+									{% if event.action == 'create_receivable' %}
+									Creación de cuenta por cobrar
+									{% elif event.action == 'suspend_subscription' %}
+									Suspensión de suscripción
+									{% elif event.action == 'reactivate_subscription' %}
+									Reactivación de suscripción
+									{% else %}
+									Otra acción
+									{% endif %}
+								</td>
+								<td>{{ event.mac_address or '-' }}</td>
+								<td>
+									{% if event.mac_address %}
+										{% if event.lease_comment is none %}
+										Lease no encontrada en MikroTik
+										{% elif event.lease_comment %}
+										{{ event.lease_comment }}
+										{% else %}
+										Sin comment
+										{% endif %}
+									{% else %}
+									-
+									{% endif %}
+								</td>
+								<td>{{ event.route_id or '-' }}</td>
+								<td>{{ event.client_code or '-' }}</td>
+								<td>{{ event.subscription_correlative or '-' }}</td>
+								<td>{{ event.receivable_correlative or '-' }}</td>
+								<td>
+									{% if event.status == 'success' %}
+									<span class="badge text-bg-success">{{ event.status }}</span>
+									{% elif event.status == 'error' %}
+									<span class="badge text-bg-danger">{{ event.status }}</span>
+									{% else %}
+									<span class="badge text-bg-secondary">{{ event.status }}</span>
+									{% endif %}
+								</td>
+								<td>{{ event.message }}</td>
+							</tr>
+						{% endif %}
+					{% endfor %}
+					{% if detail_count.value == 0 %}
+					<tr>
+						<td colspan="10" class="text-center text-body-secondary">Esta ejecución no registró acciones individuales por lease.</td>
+					</tr>
+					{% endif %}
+				</tbody>
+			</table>
+		</div>
+	</div>
+</div>
+{% endblock %}

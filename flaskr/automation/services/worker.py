@@ -1,6 +1,6 @@
 from datetime import date
 from flask import current_app
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from flaskr import conn_mikrotik, db
 from flaskr.mikrotik_services import (
@@ -86,8 +86,76 @@ def log_automation_event(
 	)
 
 
-def get_recent_automation_events(limit: int = 100):
-	return db.session.execute(
+def get_recent_automation_events(
+	limit: int = 100,
+	automation_names: tuple[str, ...] | None = None,
+	action: str | None = None,
+):
+	query = """
+			SELECT
+				id,
+				automation_name,
+				action,
+				status,
+				message,
+				client_code,
+				subscription_correlative,
+				receivable_correlative,
+				route_id,
+				mac_address,
+				created_at
+			FROM genius.automation_event_log
+		"""
+	parameters = {'limit': limit}
+	filters = []
+	if automation_names:
+		filters.append('automation_name IN :automation_names')
+		parameters['automation_names'] = automation_names
+	if action:
+		filters.append('action = :action')
+		parameters['action'] = action
+	if filters:
+		query += ' WHERE ' + ' AND '.join(filters)
+
+	query += ' ORDER BY created_at DESC, id DESC LIMIT :limit'
+	statement = text(query)
+	if automation_names:
+		statement = statement.bindparams(bindparam('automation_names', expanding=True))
+
+	return db.session.execute(statement, parameters).mappings().all()
+
+
+def get_automation_execution_events(summary_id: int):
+	summary = db.session.execute(
+		text(
+			"""
+			SELECT id, automation_name, action, status, message, created_at
+			FROM genius.automation_event_log
+			WHERE id = :summary_id AND action = 'run_summary'
+			"""
+		),
+		{'summary_id': summary_id},
+	).mappings().first()
+	if summary is None:
+		return None, []
+
+	previous_summary_id = db.session.execute(
+		text(
+			"""
+			SELECT MAX(id)
+			FROM genius.automation_event_log
+			WHERE automation_name = :automation_name
+			  AND action = 'run_summary'
+			  AND id < :summary_id
+			"""
+		),
+		{
+			'automation_name': summary['automation_name'],
+			'summary_id': summary_id,
+		},
+	).scalar_one()
+
+	events = db.session.execute(
 		text(
 			"""
 			SELECT
@@ -103,12 +171,19 @@ def get_recent_automation_events(limit: int = 100):
 				mac_address,
 				created_at
 			FROM genius.automation_event_log
-			ORDER BY created_at DESC, id DESC
-			LIMIT :limit
+			WHERE automation_name = :automation_name
+			  AND id > :previous_summary_id
+			  AND id <= :summary_id
+			ORDER BY id
 			"""
 		),
-		{'limit': limit},
+		{
+			'automation_name': summary['automation_name'],
+			'previous_summary_id': previous_summary_id or 0,
+			'summary_id': summary_id,
+		},
 	).mappings().all()
+	return summary, events
 
 
 def create_due_receivables(reference_date=None):
@@ -123,6 +198,7 @@ def create_due_receivables(reference_date=None):
 		subscription_correlative = getattr(subscription, 'correlative', None)
 		client_code = getattr(subscription, 'client_code', None)
 		route_id = getattr(subscription, 'route_id', None)
+		mac_address = getattr(subscription, 'installation_mac_address', None)
 
 		receivable_ok, receivable_result = create_receivable_for_overdue_subscription(
 			subscription,
@@ -139,6 +215,7 @@ def create_due_receivables(reference_date=None):
 				client_code=client_code,
 				subscription_correlative=subscription_correlative,
 				route_id=route_id,
+				mac_address=mac_address,
 			)
 		else:
 			if receivable_result is not None:
@@ -152,6 +229,7 @@ def create_due_receivables(reference_date=None):
 					subscription_correlative=subscription_correlative,
 					receivable_correlative=int(receivable_result),
 					route_id=route_id,
+					mac_address=mac_address,
 				)
 			else:
 				log_automation_event(
@@ -162,6 +240,7 @@ def create_due_receivables(reference_date=None):
 					client_code=client_code,
 					subscription_correlative=subscription_correlative,
 					route_id=route_id,
+					mac_address=mac_address,
 				)
 
 	if processed == 0:
@@ -266,6 +345,7 @@ def suspend_overdue_subscriptions(reference_date=None):
 		subscription_correlative = getattr(subscription, 'correlative', None)
 		client_code = getattr(subscription, 'client_code', None)
 		route_id = getattr(subscription, 'route_id', None)
+		mac_address = getattr(subscription, 'installation_mac_address', None)
 
 		receivable_ok, receivable_result = create_receivable_for_overdue_subscription(
 			subscription,
@@ -282,6 +362,7 @@ def suspend_overdue_subscriptions(reference_date=None):
 				client_code=client_code,
 				subscription_correlative=subscription_correlative,
 				route_id=route_id,
+				mac_address=mac_address,
 			)
 			db.session.commit()
 			continue
@@ -298,6 +379,7 @@ def suspend_overdue_subscriptions(reference_date=None):
 					subscription_correlative=subscription_correlative,
 					receivable_correlative=int(receivable_result),
 					route_id=route_id,
+					mac_address=mac_address,
 				)
 			else:
 				log_automation_event(
@@ -308,9 +390,9 @@ def suspend_overdue_subscriptions(reference_date=None):
 					client_code=client_code,
 					subscription_correlative=subscription_correlative,
 					route_id=route_id,
+					mac_address=mac_address,
 				)
 
-		mac_address = getattr(subscription, 'installation_mac_address', None)
 		if not mac_address:
 			error_text = f'Suscripcion {subscription.correlative} sin MAC asociada para suspension automatica.'
 			errors.append(error_text)
@@ -634,6 +716,8 @@ def process_paid_subscription_reactivations(batch_size: int = 100):
 				client_code=client_code,
 				subscription_correlative=subscription_correlative,
 				receivable_correlative=row['receivable_correlative'],
+				route_id=row['route_id'],
+				mac_address=row['installation_mac_address'],
 			)
 			db.session.commit()
 			continue
