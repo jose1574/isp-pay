@@ -195,6 +195,33 @@ class InstallationLeasesTest(unittest.TestCase):
         count_clients.assert_called_once_with(search='Cliente')
         get_clients.assert_called_once_with(page=1, per_page=10, search='Cliente')
 
+    def test_installation_client_search_updates_results_without_replacing_input(self):
+        with (
+            patch.object(routes_module, 'get_clients_count', return_value=1) as count_clients,
+            patch.object(
+                routes_module,
+                'get_clients',
+                return_value=[
+                    SimpleNamespace(code='C4', description='Cliente Cuatro', phone='456')
+                ],
+            ) as get_clients,
+        ):
+            response = self.client.get('/installations/modal_clients?q=Cliente')
+
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('hx-target="#modal_clients_results"', page)
+        self.assertIn('hx-select="#modal_clients_results"', page)
+        self.assertIn('hx-sync="this:replace"', page)
+        self.assertRegex(
+            page,
+            r'(?s)<form\b.*?hx-target="#modal_clients_results".*?</form>'
+            r'\s*<div id="modal_clients_results">',
+        )
+        self.assertIn('value="Cliente"', page)
+        count_clients.assert_called_once_with(search='Cliente')
+        get_clients.assert_called_once_with(page=1, per_page=10, search='Cliente')
+
     def test_selected_mac_survives_new_installation_and_client_search(self):
         mac_address = 'AA:BB:CC:DD:EE:FF'
 

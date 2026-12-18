@@ -11,8 +11,10 @@
                 <form
                     class="d-flex align-items-center gap-2 mb-3"
                     hx-get="{{ url_for('installations.modal_clients') }}"
-                    hx-target="#modal_clients_container"
-                    hx-swap="innerHTML"
+                    hx-target="#modal_clients_results"
+                    hx-select="#modal_clients_results"
+                    hx-swap="outerHTML"
+                    hx-sync="this:replace"
                     hx-trigger="submit, input delay:300ms"
                 >
                     <input type="hidden" name="page" value="1">
@@ -42,6 +44,7 @@
                     {% endif %}
                 </form>
 
+                <div id="modal_clients_results">
                 <div class="table-responsive">
                     <table class="table table-hover align-middle">
                         <thead class="table-light">
@@ -86,13 +89,18 @@
 
                 {% set start_page = page - 2 if page - 2 > 1 else 1 %}
                 {% set end_page = page + 2 if page + 2 < total_pages else total_pages %}
-                <nav aria-label="Paginacion modal de clientes" class="mt-2">
+                <nav
+                    aria-label="Paginacion modal de clientes"
+                    class="mt-2"
+                    hx-target="#modal_clients_results"
+                    hx-select="#modal_clients_results"
+                    hx-swap="outerHTML"
+                >
                     <ul class="pagination pagination-sm mb-0">
                         <li class="page-item {% if page <= 1 %}disabled{% endif %}">
                             <a class="page-link"
                                hx-get="{{ url_for('installations.modal_clients', page=1, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
-                               hx-target="#modal_clients_container"
-                               hx-swap="innerHTML"
+                               hx-target="#modal_clients_results"
                                href="{{ url_for('installations.modal_clients', page=1, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
                             >Primera</a>
                         </li>
@@ -100,8 +108,7 @@
                         <li class="page-item {% if page <= 1 %}disabled{% endif %}">
                             <a class="page-link"
                                hx-get="{{ url_for('installations.modal_clients', page=page-1, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
-                               hx-target="#modal_clients_container"
-                               hx-swap="innerHTML"
+                               hx-target="#modal_clients_results"
                                href="{{ url_for('installations.modal_clients', page=page-1, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
                             >Anterior</a>
                         </li>
@@ -114,8 +121,7 @@
                         <li class="page-item {% if p == page %}active{% endif %}">
                             <a class="page-link"
                                hx-get="{{ url_for('installations.modal_clients', page=p, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
-                               hx-target="#modal_clients_container"
-                               hx-swap="innerHTML"
+                               hx-target="#modal_clients_results"
                                href="{{ url_for('installations.modal_clients', page=p, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
                             >{{ p }}</a>
                         </li>
@@ -128,8 +134,7 @@
                         <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
                             <a class="page-link"
                                hx-get="{{ url_for('installations.modal_clients', page=page+1, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
-                               hx-target="#modal_clients_container"
-                               hx-swap="innerHTML"
+                               hx-target="#modal_clients_results"
                                href="{{ url_for('installations.modal_clients', page=page+1, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
                             >Siguiente</a>
                         </li>
@@ -137,13 +142,13 @@
                         <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
                             <a class="page-link"
                                hx-get="{{ url_for('installations.modal_clients', page=total_pages, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
-                               hx-target="#modal_clients_container"
-                               hx-swap="innerHTML"
+                               hx-target="#modal_clients_results"
                                href="{{ url_for('installations.modal_clients', page=total_pages, per_page=per_page, q=q, mac_address=initial_mac_address or None) }}"
                             >Ultima</a>
                         </li>
                     </ul>
                 </nav>
+                </div>
             </div>
             
             <div class="modal-footer">
