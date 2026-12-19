@@ -1,0 +1,50 @@
+{% if method == 'transfer' %}
+<div class="row g-2 align-items-center mb-2">
+  <label for="transferReference" class="col-5 col-form-label py-1">Referencia</label>
+  <div class="col-7">
+    <input id="transferReference" name="transfer_reference" class="form-control form-control-sm" maxlength="80">
+  </div>
+</div>
+<div class="row g-2 align-items-center mb-2">
+  <label for="transferBank" class="col-5 col-form-label py-1">Banco</label>
+  <div class="col-7">
+    <select id="transferBank" name="transfer_bank" class="form-select form-select-sm">
+      <option value="">Selecciona un banco</option>
+      {% for bank in banks %}
+      <option value="{{ bank.code }}">{{ bank.description }}</option>
+      {% endfor %}
+    </select>
+  </div>
+</div>
+{% elif method == 'debit_card' %}
+<div class="row g-2 align-items-center mb-2">
+  <label for="debitCardReference" class="col-5 col-form-label py-1">Referencia</label>
+  <div class="col-7">
+    <input id="debitCardReference" name="debit_card_reference" class="form-control form-control-sm" maxlength="80">
+  </div>
+</div>
+<div class="row g-2 align-items-center mb-2">
+  <label for="debitCardType" class="col-5 col-form-label py-1">Tipo de tarjeta</label>
+  <div class="col-7">
+    <select id="debitCardType" name="debit_card_type" class="form-select form-select-sm">
+      <option value="">Selecciona un tipo</option>
+      {% for card_type in card_types %}
+      <option value="{{ card_type.code }}">{{ card_type.description }}</option>
+      {% endfor %}
+    </select>
+  </div>
+</div>
+{% elif method == 'movil_payment' %}
+<div class="row g-2 align-items-center mb-2">
+  <label for="movilPaymentReference" class="col-5 col-form-label py-1">Referencia</label>
+  <div class="col-7">
+    <input id="movilPaymentReference" name="movil_payment_reference" class="form-control form-control-sm" maxlength="80">
+  </div>
+</div>
+<div class="row g-2 align-items-center mb-2">
+  <label for="movilPaymentPhone" class="col-5 col-form-label py-1">Teléfono</label>
+  <div class="col-7">
+    <input id="movilPaymentPhone" name="movil_payment_phone" class="form-control form-control-sm" maxlength="30">
+  </div>
+</div>
+{% endif %}

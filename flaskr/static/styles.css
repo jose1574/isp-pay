@@ -699,6 +699,54 @@ textarea.form-control {
 		margin: 0.55rem;
 	}
 
+	body.modal-open,
+	body.modal-open .sticky-top,
+	body.modal-open .fixed-top,
+	body.modal-open .fixed-bottom {
+		padding-right: 0 !important;
+	}
+
+	#receivablesFilterForm,
+	#receivablesResults,
+	#receivablesResults .table-responsive {
+		min-width: 0;
+		max-width: 100%;
+	}
+
+	#paymentModal .modal-dialog {
+		width: auto;
+		max-width: calc(100vw - 1rem);
+		margin: 0.5rem auto;
+	}
+
+	#paymentModal .modal-content {
+		width: 100%;
+		min-width: 0;
+		max-width: 100%;
+		transform: none;
+	}
+
+	#paymentModal .modal-content:hover {
+		transform: none;
+	}
+
+	#paymentModal .modal-body {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	#paymentModal .modal-footer {
+		flex-wrap: nowrap;
+		gap: 0.5rem;
+	}
+
+	#paymentModal .modal-footer .btn {
+		flex: 1 1 0;
+		width: auto;
+		min-width: 0;
+		margin: 0;
+	}
+
 	.status-row {
 		gap: 0.45rem;
 	}

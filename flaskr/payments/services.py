@@ -58,14 +58,18 @@ def _as_decimal(value, label):
     return amount
 
 
-def _parse_payment_methods(form):
-    amounts = {
-        method: _as_decimal(form.get(method), method.replace('_', ' '))
-        for method in PAYMENT_METHODS
-    }
-    total = sum(amounts.values(), Decimal('0.00'))
-    if total <= 0:
-        raise PaymentValidationError('Indica un monto mayor que cero en al menos un medio de pago.')
+def _parse_payment_method(form):
+    method = (form.get('payment_method') or '').strip()
+    if method not in PAYMENT_METHODS:
+        raise PaymentValidationError('Selecciona un medio de pago válido.')
+
+    amount = _as_decimal(form.get('payment_amount'), PAYMENT_METHOD_LABELS[method].lower())
+    if amount <= 0:
+        raise PaymentValidationError('Indica un monto mayor que cero.')
+
+    amounts = {payment_method: Decimal('0.00') for payment_method in PAYMENT_METHODS}
+    amounts[method] = amount
+    total = amount
     return amounts, total
 
 
@@ -194,10 +198,43 @@ def get_payment_options():
     return banks, card_types, coins
 
 
+def get_receivable_payment_form(receivable_correlative):
+    return db.session.execute(
+        text(
+            f"""
+            SELECT
+                r.correlative,
+                r.client_code,
+                r.client_name,
+                r.coin_code,
+                COALESCE(currency.description, r.coin_code) AS coin_description,
+                COALESCE(currency.symbol, r.coin_code) AS coin_symbol,
+                currency.factor_type AS coin_factor_type,
+                currency.sales_aliquot AS coin_sales_aliquot,
+                {BALANCE_SQL} AS balance,
+                CASE
+                    WHEN r.coin_code = '01' THEN {BALANCE_SQL}
+                    WHEN r.coin_code = '00' THEN NULL
+                    ELSE public.convert_value_to_coin(
+                        r.coin_code, '01', {BALANCE_SQL}, 'SALES', TRUE
+                    )
+                END AS balance_in_bolivars
+            FROM public.receivable r
+            LEFT JOIN public.coin currency
+                ON currency.code = r.coin_code
+            WHERE r.correlative = :correlative
+              AND r.operation_type = 'RECEIVABLE'
+              AND COALESCE(r.canceled, FALSE) = FALSE
+            """
+        ),
+        {'correlative': receivable_correlative},
+    ).mappings().first()
+
+
 def record_payment(receivable_correlative, form):
     try:
         payment_date = _parse_payment_date(form.get('payment_date'))
-        amounts, payment_total = _parse_payment_methods(form)
+        amounts, payment_total = _parse_payment_method(form)
         payment_coin_code = (form.get('payment_coin_code') or '').strip()
         if not payment_coin_code:
             raise PaymentValidationError('Selecciona la moneda en la que recibirás el pago.')

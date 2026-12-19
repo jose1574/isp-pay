@@ -1,12 +1,12 @@
 import unittest
-from datetime import date
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from flaskr import create_app
 from flaskr.payments.services import (
     PaymentValidationError,
-    _parse_payment_methods,
+    _parse_payment_method,
+    get_receivable_payment_form,
     get_receivables,
     record_payment,
 )
@@ -32,18 +32,20 @@ class PaymentServiceTest(unittest.TestCase):
             db.session.remove()
             db.engine.dispose()
 
-    def test_payment_methods_can_be_combined_and_amounts_are_validated(self):
-        amounts, total = _parse_payment_methods(
-            {'cash': '10.25', 'transfer': '2.75'}
+    def test_single_payment_method_and_amount_are_validated(self):
+        amounts, total = _parse_payment_method(
+            {'payment_method': 'transfer', 'payment_amount': '10.25'}
         )
 
-        self.assertEqual(total, 13)
-        self.assertEqual(amounts['cash'], 10.25)
-        self.assertEqual(amounts['transfer'], 2.75)
+        self.assertEqual(total, Decimal('10.25'))
+        self.assertEqual(amounts['cash'], 0)
+        self.assertEqual(amounts['transfer'], Decimal('10.25'))
         with self.assertRaises(PaymentValidationError):
-            _parse_payment_methods({'cash': '1.001'})
+            _parse_payment_method({'payment_method': 'cash', 'payment_amount': '1.001'})
         with self.assertRaises(PaymentValidationError):
-            _parse_payment_methods({'cash': '-1'})
+            _parse_payment_method({'payment_method': 'cash', 'payment_amount': '-1'})
+        with self.assertRaises(PaymentValidationError):
+            _parse_payment_method({'payment_method': 'unknown', 'payment_amount': '1'})
 
     def test_internet_filter_lists_only_open_linked_receivables(self):
         count_result = Mock()
@@ -69,6 +71,57 @@ class PaymentServiceTest(unittest.TestCase):
         self.assertIn('> 0.01', count_sql)
         self.assertEqual(execute.call_args_list[0].args[1]['search'], '%cliente%')
         self.assertEqual(execute.call_args_list[1].args[1]['offset'], 25)
+
+    def test_all_services_filter_includes_receivables_without_internet_link(self):
+        count_result = Mock()
+        count_result.scalar_one.return_value = 2
+        rows_result = Mock()
+        rows_result.mappings.return_value.all.return_value = [
+            {'correlative': 7, 'client_code': 'C1'},
+            {'correlative': 8, 'client_code': 'C1'},
+        ]
+
+        with self.app.app_context(), patch(
+            'flaskr.payments.services.db.session.execute',
+            side_effect=[count_result, rows_result],
+        ) as execute:
+            rows, total = get_receivables(
+                service='all',
+                status='all',
+                search='C1',
+                page=1,
+            )
+
+        self.assertEqual(rows, [
+            {'correlative': 7, 'client_code': 'C1'},
+            {'correlative': 8, 'client_code': 'C1'},
+        ])
+        self.assertEqual(total, 2)
+        count_sql = str(execute.call_args_list[0].args[0])
+        rows_sql = str(execute.call_args_list[1].args[0])
+        self.assertNotIn('l.receivable_correlative IS NOT NULL', count_sql)
+        self.assertNotIn('l.receivable_correlative IS NOT NULL', rows_sql)
+        self.assertIn("r.operation_type = 'RECEIVABLE'", count_sql)
+        self.assertIn('COALESCE(r.canceled, FALSE) = FALSE', count_sql)
+        self.assertEqual(execute.call_args_list[0].args[1]['search'], '%c1%')
+
+    def test_payment_form_balance_is_converted_to_bolivars(self):
+        result = Mock()
+        result.mappings.return_value.first.return_value = {
+            'correlative': 7,
+            'balance': 10.0,
+            'balance_in_bolivars': 9393.2,
+        }
+
+        with self.app.app_context(), patch(
+            'flaskr.payments.services.db.session.execute',
+            return_value=result,
+        ) as execute:
+            receivable = get_receivable_payment_form(7)
+
+        self.assertEqual(receivable['balance_in_bolivars'], 9393.2)
+        self.assertIn('convert_value_to_coin', str(execute.call_args.args[0]))
+        self.assertEqual(execute.call_args.args[1]['correlative'], 7)
 
     def test_payment_records_all_ledger_steps_and_commits(self):
         invoice = {
@@ -96,10 +149,10 @@ class PaymentServiceTest(unittest.TestCase):
         ]
         local_amounts_result = Mock()
         local_amounts_result.mappings.return_value.one.return_value = {
-            'cash': 6.0,
+            'cash': 0.0,
             'checks': 0.0,
             'deposit': 0.0,
-            'transfer': 4.0,
+            'transfer': 10.0,
             'credit_card': 0.0,
             'debit_card': 0.0,
             'petty_cash': 0.0,
@@ -119,7 +172,6 @@ class PaymentServiceTest(unittest.TestCase):
             local_amounts_result,
             Mock(),
             Mock(),
-            Mock(),
             receipt_result,
         ]
 
@@ -132,8 +184,8 @@ class PaymentServiceTest(unittest.TestCase):
                 {
                     'payment_date': '2026-02-03',
                     'payment_coin_code': '01',
-                    'cash': '6.00',
-                    'transfer': '4.00',
+                    'payment_method': 'transfer',
+                    'payment_amount': '10.00',
                     'transfer_reference': 'REF-1',
                 },
             )
@@ -144,11 +196,11 @@ class PaymentServiceTest(unittest.TestCase):
         commit.assert_called_once()
         rollback.assert_not_called()
         way_to_pay_params = execute.call_args_list[4].args[1]
-        self.assertEqual(way_to_pay_params['cash'], 6.0)
-        self.assertEqual(way_to_pay_params['transfer'], 4.0)
+        self.assertEqual(way_to_pay_params['cash'], 0.0)
+        self.assertEqual(way_to_pay_params['transfer'], 10.0)
         self.assertEqual(way_to_pay_params['coin_code'], '01')
-        self.assertEqual(execute.call_args_list[8].args[1]['type_operation'], 'CASH')
-        self.assertEqual(execute.call_args_list[9].args[1]['reference_number'], 'REF-1')
+        self.assertEqual(execute.call_args_list[8].args[1]['type_operation'], 'TRANSFER')
+        self.assertEqual(execute.call_args_list[8].args[1]['reference_number'], 'REF-1')
         self.assertEqual(execute.call_args_list[2].args[1]['emission_date'].isoformat(), '2026-02-03')
         self.assertEqual(execute.call_args_list[2].args[1]['expiration_date'].isoformat(), '2026-02-03')
         self.assertEqual(
@@ -226,52 +278,111 @@ class PaymentServiceTest(unittest.TestCase):
         with patch(
             'flaskr.payments.routes.get_receivables',
             return_value=([receivable], 1),
+        ):
+            response = client.get('/payments/')
+            fragment = client.get(
+                '/payments/?service=all&status=all',
+                headers={'HX-Request': 'true'},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertEqual(fragment.status_code, 200)
+        self.assertNotIn('<!doctype html>', fragment.get_data(as_text=True).lower())
+        self.assertIn('Pago de Servicios', page)
+        self.assertIn('Cliente de prueba', page)
+        self.assertIn('Plan de prueba', page)
+        self.assertIn('id="receivablesFilterForm"', page)
+        self.assertIn('hx-trigger="change from:select, submit"', page)
+        self.assertIn('hx-target="#receivablesResults"', page)
+        self.assertIn('class="payment-row"', page)
+        self.assertIn('data-bs-target="#paymentModal"', page)
+        self.assertIn('hx-target="#paymentModalContent"', page)
+        self.assertNotIn('class="btn btn-sm btn-primary"', page)
+        self.assertNotIn('visualViewport', page)
+        missing_csrf = client.post('/payments/7/pay', data={'cash': '10.00'})
+        self.assertEqual(missing_csrf.status_code, 400)
+
+        payment_receivable = {
+            'correlative': 7,
+            'document_no': 'INV-7',
+            'client_code': 'C1',
+            'client_name': 'Cliente de prueba',
+            'coin_code': '02',
+            'coin_description': 'Dólar',
+            'coin_symbol': '$',
+            'coin_factor_type': 1,
+            'coin_sales_aliquot': 939.32,
+            'balance': 10.0,
+            'balance_in_bolivars': 9393.2,
+        }
+        coins = [{
+            'code': '01',
+            'description': 'Bolívar',
+            'symbol': 'BsS',
+            'factor_type': 0,
+            'sales_aliquot': 1.0,
+        }]
+        with patch(
+            'flaskr.payments.routes.get_receivable_payment_form',
+            return_value=payment_receivable,
         ), patch(
             'flaskr.payments.routes.get_payment_options',
             return_value=(
                 [{'code': 'B1', 'description': 'Banco de prueba'}],
                 [{'code': 'DB', 'description': 'Débito'}],
-                [{
-                    'code': '01',
-                    'description': 'Bolívar',
-                    'symbol': 'BsS',
-                    'factor_type': 0,
-                    'sales_aliquot': 1.0,
-                }, {
-                    'code': '02',
-                    'description': 'Dólar',
-                    'symbol': '$',
-                    'factor_type': 1,
-                    'sales_aliquot': 939.32,
-                }],
+                coins,
             ),
         ):
-            response = client.get('/payments/')
+            payment_form = client.get(
+                '/payments/7/payment-form?service=all&status=all&q=cliente&page=2',
+                headers={'HX-Request': 'true'},
+            )
+            transfer_details = client.get(
+                '/payments/payment-method-details?payment_method=transfer',
+                headers={'HX-Request': 'true'},
+            )
 
-        self.assertEqual(response.status_code, 200)
-        page = response.get_data(as_text=True)
-        self.assertIn('Pago de Servicios', page)
-        self.assertIn('Cliente de prueba', page)
-        self.assertIn('Plan de prueba', page)
-        self.assertIn('Banco de prueba', page)
-        self.assertIn('Débito', page)
-        self.assertIn('Moneda en la que recibirás el pago', page)
-        self.assertIn('Por defecto se seleccionan Bolívares (01)', page)
-        self.assertIn('Bolívar', page)
-        self.assertIn('Tasa de venta del dólar', page)
-        self.assertIn('id="paymentDollarRate" aria-live="polite"', page)
-        self.assertIn('bg-light text-dark', page)
-        self.assertIn('data-description="Dólar"', page)
-        self.assertIn('paymentMethodSelector', page)
-        self.assertIn('name="payment_date"', page)
-        self.assertIn(f'value="{date.today().isoformat()}"', page)
-        self.assertIn('Fecha de pago', page)
-        self.assertIn('Selecciona un medio para agregarlo automáticamente', page)
-        self.assertNotIn('id="addPaymentMethod"', page)
-        self.assertEqual(page.count('class="form-control payment-amount"'), 1)
-        self.assertIn('Registrar pago', page)
-        missing_csrf = client.post('/payments/7/pay', data={'cash': '10.00'})
-        self.assertEqual(missing_csrf.status_code, 400)
+        payment_form_html = payment_form.get_data(as_text=True)
+        self.assertEqual(payment_form.status_code, 200)
+        self.assertIn('name="payment_method"', payment_form_html)
+        self.assertIn('name="payment_amount"', payment_form_html)
+        self.assertIn('name="payment_coin_code"', payment_form_html)
+        self.assertIn('hx-post="/payments/7/pay"', payment_form_html)
+        self.assertIn('id="paymentModalContent"', payment_form_html)
+        self.assertIn('Bolívares:', payment_form_html)
+        self.assertIn('9393.20 Bs', payment_form_html)
+        self.assertNotIn('<script>', payment_form_html)
+        self.assertIn('name="transfer_reference"', transfer_details.get_data(as_text=True))
+        self.assertIn('name="transfer_bank"', transfer_details.get_data(as_text=True))
+
+        with patch('flaskr.payments.routes.validate_csrf_token'), patch(
+            'flaskr.payments.routes.record_payment',
+            return_value={
+                'document_no': 'PAY-8',
+                'amount': Decimal('5.00'),
+                'coin_code': '01',
+                'applied_amount': Decimal('5.00'),
+                'applied_coin_code': '01',
+            },
+        ):
+            payment_response = client.post(
+                '/payments/7/pay',
+                data={'payment_date': '2026-02-03'},
+                headers={'HX-Request': 'true'},
+            )
+        self.assertEqual(payment_response.headers.get('HX-Refresh'), 'true')
+
+        with patch('flaskr.payments.routes.validate_csrf_token'), patch(
+            'flaskr.payments.routes.record_payment',
+            side_effect=PaymentValidationError('Monto inválido.'),
+        ):
+            error_response = client.post(
+                '/payments/7/pay',
+                data={'payment_date': '2026-02-03'},
+                headers={'HX-Request': 'true'},
+            )
+        self.assertIn('Monto inválido.', error_response.get_data(as_text=True))
 
     def test_invalid_payment_date_is_rejected_before_database_changes(self):
         with self.app.app_context(), \
@@ -283,7 +394,8 @@ class PaymentServiceTest(unittest.TestCase):
                     {
                         'payment_date': '2026-02-30',
                         'payment_coin_code': '01',
-                        'cash': '10.00',
+                        'payment_method': 'cash',
+                        'payment_amount': '10.00',
                     },
                 )
 
@@ -322,7 +434,8 @@ class PaymentServiceTest(unittest.TestCase):
                 record_payment(7, {
                     'payment_date': '2026-02-03',
                     'payment_coin_code': '01',
-                    'cash': '2.01',
+                    'payment_method': 'cash',
+                    'payment_amount': '2.01',
                 })
 
         self.assertEqual(execute.call_count, 2)
@@ -368,7 +481,8 @@ class PaymentServiceTest(unittest.TestCase):
                 record_payment(7, {
                     'payment_date': '2026-02-03',
                     'payment_coin_code': '01',
-                    'cash': '10.00',
+                    'payment_method': 'cash',
+                    'payment_amount': '10.00',
                 })
 
         self.assertEqual(execute.call_count, 4)
@@ -408,7 +522,8 @@ class PaymentServiceTest(unittest.TestCase):
                 record_payment(7, {
                     'payment_date': '2026-02-03',
                     'payment_coin_code': '02',
-                    'cash': '1.00',
+                    'payment_method': 'cash',
+                    'payment_amount': '1.00',
                 })
 
         self.assertEqual(execute.call_count, 2)
@@ -484,7 +599,8 @@ class PaymentServiceTest(unittest.TestCase):
                 {
                     'payment_date': '2026-02-03',
                     'payment_coin_code': '02',
-                    'cash': '1.00',
+                    'payment_method': 'cash',
+                    'payment_amount': '1.00',
                 },
             )
 
@@ -575,7 +691,8 @@ class PaymentServiceTest(unittest.TestCase):
                 {
                     'payment_date': '2026-02-03',
                     'payment_coin_code': '01',
-                    'cash': '23483.00',
+                    'payment_method': 'cash',
+                    'payment_amount': '23483.00',
                 },
             )
 

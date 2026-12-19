@@ -1,0 +1,95 @@
+<form
+  id="paymentModalContent"
+  class="modal-content"
+  method="post"
+  action="{{ url_for('payments.pay_receivable', receivable_correlative=receivable.correlative) }}"
+  hx-post="{{ url_for('payments.pay_receivable', receivable_correlative=receivable.correlative) }}"
+  hx-target="#paymentResult"
+  hx-swap="innerHTML">
+  <div class="modal-header py-2">
+    <div>
+      <h2 class="modal-title fs-5">Registrar pago</h2>
+      <div class="small text-secondary">{{ receivable.client_name or receivable.client_code }}</div>
+    </div>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+  </div>
+  <div class="modal-body py-2">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="service" value="{{ service }}">
+    <input type="hidden" name="status" value="{{ status }}">
+    <input type="hidden" name="q" value="{{ search }}">
+    <input type="hidden" name="page" value="{{ page }}">
+    <div class="row g-2 align-items-center mb-2">
+      <div class="col-5 text-secondary">Saldo CxC</div>
+      <div class="col-7 text-end">
+        <div class="fw-semibold">
+          {{ '%.2f'|format(receivable.balance) }} {{ receivable.coin_symbol or receivable.coin_code }}
+        </div>
+        <div class="small text-secondary">
+          Bolívares:
+          {% if receivable.balance_in_bolivars is not none %}
+          {{ '%.2f'|format(receivable.balance_in_bolivars) }} Bs
+          {% else %}
+          No disponible
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="row g-2 align-items-center mb-2">
+      <label for="paymentDate" class="col-5 col-form-label py-1">Fecha de pago</label>
+      <div class="col-7">
+        <input type="date" class="form-control form-control-sm" id="paymentDate" name="payment_date"
+          value="{{ payment_date }}" required>
+      </div>
+    </div>
+    <div class="row g-2 align-items-center mb-2">
+      <label for="paymentMethod" class="col-5 col-form-label py-1">Medio de pago</label>
+      <div class="col-7">
+        <select id="paymentMethod" name="payment_method" class="form-select form-select-sm" required
+          hx-get="{{ url_for('payments.payment_method_details') }}"
+          hx-trigger="change"
+          hx-target="#paymentMethodDetails"
+          hx-swap="innerHTML">
+          <option value="">Selecciona un medio</option>
+          {% for method, label in payment_methods.items() %}
+          <option value="{{ method }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div id="paymentMethodDetails"></div>
+    {% set coin_codes = coins|map(attribute='code')|list %}
+    {% set default_coin = '01' if '01' in coin_codes else receivable.coin_code %}
+    <div class="row g-2 align-items-center mb-2">
+      <label for="paymentCoin" class="col-5 col-form-label py-1">Moneda</label>
+      <div class="col-7">
+        <select id="paymentCoin" name="payment_coin_code" class="form-select form-select-sm" required>
+          {% for coin in coins %}
+          <option value="{{ coin.code }}" {% if coin.code == default_coin %}selected{% endif %}>
+            {{ coin.description }} · {{ coin.symbol or coin.code }} ({{ coin.code }})
+          </option>
+          {% endfor %}
+          {% if receivable.coin_code not in coin_codes %}
+          <option value="{{ receivable.coin_code }}"
+            {% if default_coin == receivable.coin_code %}selected{% endif %}>
+            {{ receivable.coin_description or receivable.coin_code }} ·
+            {{ receivable.coin_symbol or receivable.coin_code }} ({{ receivable.coin_code }})
+          </option>
+          {% endif %}
+        </select>
+      </div>
+    </div>
+    <div class="row g-2 align-items-center mb-2">
+      <label for="paymentAmount" class="col-5 col-form-label py-1">Monto</label>
+      <div class="col-7">
+        <input type="number" class="form-control form-control-sm" id="paymentAmount"
+          name="payment_amount" min="0.01" step="0.01" inputmode="decimal" required>
+      </div>
+    </div>
+    <div id="paymentResult" aria-live="polite"></div>
+  </div>
+  <div class="modal-footer py-2">
+    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+    <button type="submit" class="btn btn-primary">Confirmar pago</button>
+  </div>
+</form>
