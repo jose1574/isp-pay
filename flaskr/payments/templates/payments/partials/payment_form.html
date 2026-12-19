@@ -8,8 +8,11 @@
   hx-swap="innerHTML">
   <div class="modal-header py-2">
     <div>
-      <h2 class="modal-title fs-5">Registrar pago</h2>
-      <div class="small text-secondary">{{ receivable.client_name or receivable.client_code }}</div>
+      <h2 class="modal-title fs-5" id="paymentModalLabel">Registrar pago</h2>
+      <div class="small text-secondary">
+        {{ receivable.client_name or receivable.client_code }}
+        · {{ receivable.document_no or receivable.correlative }}
+      </div>
     </div>
     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
   </div>
@@ -19,22 +22,23 @@
     <input type="hidden" name="status" value="{{ status }}">
     <input type="hidden" name="q" value="{{ search }}">
     <input type="hidden" name="page" value="{{ page }}">
-    <div class="row g-2 align-items-center mb-2">
-      <div class="col-5 text-secondary">Saldo CxC</div>
-      <div class="col-7 text-end">
-        <div class="fw-semibold">
+
+    <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+      <span class="text-secondary">Saldo CxC</span>
+      <span class="text-end">
+        <span class="d-block fw-semibold">
           {{ '%.2f'|format(receivable.balance) }} {{ receivable.coin_symbol or receivable.coin_code }}
-        </div>
-        <div class="small text-secondary">
-          Bolívares:
+        </span>
+        <span class="d-block small text-secondary">
           {% if receivable.balance_in_bolivars is not none %}
           {{ '%.2f'|format(receivable.balance_in_bolivars) }} Bs
           {% else %}
           No disponible
           {% endif %}
-        </div>
-      </div>
+        </span>
+      </span>
     </div>
+
     <div class="row g-2 align-items-center mb-2">
       <label for="paymentDate" class="col-5 col-form-label py-1">Fecha de pago</label>
       <div class="col-7">
@@ -80,7 +84,7 @@
       </div>
     </div>
     <div class="row g-2 align-items-center mb-2">
-      <label for="paymentAmount" class="col-5 col-form-label py-1">Monto</label>
+      <label for="paymentAmount" class="col-5 col-form-label py-1">Monto recibido</label>
       <div class="col-7">
         <input type="number" class="form-control form-control-sm" id="paymentAmount"
           name="payment_amount" min="0.01" step="0.01" inputmode="decimal" required>

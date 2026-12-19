@@ -6,8 +6,9 @@ from flaskr import create_app
 from flaskr.payments.services import (
     PaymentValidationError,
     _parse_payment_method,
+    get_receivable_clients,
+    get_client_receivables,
     get_receivable_payment_form,
-    get_receivables,
     record_payment,
 )
 from sqlalchemy import text
@@ -47,65 +48,60 @@ class PaymentServiceTest(unittest.TestCase):
         with self.assertRaises(PaymentValidationError):
             _parse_payment_method({'payment_method': 'unknown', 'payment_amount': '1'})
 
-    def test_internet_filter_lists_only_open_linked_receivables(self):
+    def test_clients_are_grouped_with_total_balance_in_bolivars(self):
         count_result = Mock()
         count_result.scalar_one.return_value = 1
         rows_result = Mock()
-        rows_result.mappings.return_value.all.return_value = [{'correlative': 7}]
+        rows_result.mappings.return_value.all.return_value = [{
+            'client_key': 'C1',
+            'client_name': 'Cliente',
+            'open_count': 2,
+            'balance_in_bolivars': 9393.2,
+            'unconverted_count': 0,
+        }]
 
         with self.app.app_context(), patch(
             'flaskr.payments.services.db.session.execute',
             side_effect=[count_result, rows_result],
         ) as execute:
-            rows, total = get_receivables(
-                service='internet',
+            clients, total = get_receivable_clients(
+                service='all',
                 status='open',
                 search='cliente',
                 page=2,
             )
 
-        self.assertEqual(rows, [{'correlative': 7}])
         self.assertEqual(total, 1)
-        count_sql = str(execute.call_args_list[0].args[0])
-        self.assertIn('l.receivable_correlative IS NOT NULL', count_sql)
-        self.assertIn('> 0.01', count_sql)
-        self.assertEqual(execute.call_args_list[0].args[1]['search'], '%cliente%')
+        self.assertEqual(clients[0]['balance_in_bolivars'], 9393.2)
+        self.assertNotIn(
+            'l.receivable_correlative IS NOT NULL',
+            str(execute.call_args_list[0].args[0]),
+        )
+        clients_sql = str(execute.call_args_list[0].args[0])
+        self.assertIn('convert_value_to_coin', clients_sql)
+        self.assertNotIn('FILTER (', clients_sql)
+        self.assertIn('END)::numeric, 2)', clients_sql)
         self.assertEqual(execute.call_args_list[1].args[1]['offset'], 25)
 
-    def test_all_services_filter_includes_receivables_without_internet_link(self):
-        count_result = Mock()
-        count_result.scalar_one.return_value = 2
+    def test_client_receivables_include_original_and_bolivar_balances(self):
         rows_result = Mock()
-        rows_result.mappings.return_value.all.return_value = [
-            {'correlative': 7, 'client_code': 'C1'},
-            {'correlative': 8, 'client_code': 'C1'},
-        ]
+        rows_result.mappings.return_value.all.return_value = [{
+            'correlative': 7,
+            'balance': 10.0,
+            'balance_in_bolivars': 9393.2,
+        }]
 
         with self.app.app_context(), patch(
             'flaskr.payments.services.db.session.execute',
-            side_effect=[count_result, rows_result],
+            return_value=rows_result,
         ) as execute:
-            rows, total = get_receivables(
-                service='all',
-                status='all',
-                search='C1',
-                page=1,
-            )
+            receivables = get_client_receivables('C1', service='all')
 
-        self.assertEqual(rows, [
-            {'correlative': 7, 'client_code': 'C1'},
-            {'correlative': 8, 'client_code': 'C1'},
-        ])
-        self.assertEqual(total, 2)
-        count_sql = str(execute.call_args_list[0].args[0])
-        rows_sql = str(execute.call_args_list[1].args[0])
-        self.assertNotIn('l.receivable_correlative IS NOT NULL', count_sql)
-        self.assertNotIn('l.receivable_correlative IS NOT NULL', rows_sql)
-        self.assertIn("r.operation_type = 'RECEIVABLE'", count_sql)
-        self.assertIn('COALESCE(r.canceled, FALSE) = FALSE', count_sql)
-        self.assertEqual(execute.call_args_list[0].args[1]['search'], '%c1%')
+        self.assertEqual(receivables[0]['balance_in_bolivars'], 9393.2)
+        self.assertIn('convert_value_to_coin', str(execute.call_args.args[0]))
+        self.assertEqual(execute.call_args.args[1]['client_key'], 'C1')
 
-    def test_payment_form_balance_is_converted_to_bolivars(self):
+    def test_payment_form_loads_only_the_selected_receivable(self):
         result = Mock()
         result.mappings.return_value.first.return_value = {
             'correlative': 7,
@@ -119,8 +115,9 @@ class PaymentServiceTest(unittest.TestCase):
         ) as execute:
             receivable = get_receivable_payment_form(7)
 
+        self.assertEqual(receivable['correlative'], 7)
         self.assertEqual(receivable['balance_in_bolivars'], 9393.2)
-        self.assertIn('convert_value_to_coin', str(execute.call_args.args[0]))
+        self.assertIn('r.correlative = :correlative', str(execute.call_args.args[0]))
         self.assertEqual(execute.call_args.args[1]['correlative'], 7)
 
     def test_payment_records_all_ledger_steps_and_commits(self):
@@ -132,6 +129,9 @@ class PaymentServiceTest(unittest.TestCase):
             'client_address': '',
             'client_phone': '',
             'coin_code': '01',
+            'factor_type': 0,
+            'sales_aliquot': 1.0,
+            'coin_status': '01',
             'document_no': 'INV-7',
             'total': 10.0,
             'payment_applied': 0.0,
@@ -199,6 +199,7 @@ class PaymentServiceTest(unittest.TestCase):
         self.assertEqual(way_to_pay_params['cash'], 0.0)
         self.assertEqual(way_to_pay_params['transfer'], 10.0)
         self.assertEqual(way_to_pay_params['coin_code'], '01')
+        self.assertEqual(execute.call_args_list[4].args[1]['type_operation'], 'IN')
         self.assertEqual(execute.call_args_list[8].args[1]['type_operation'], 'TRANSFER')
         self.assertEqual(execute.call_args_list[8].args[1]['reference_number'], 'REF-1')
         self.assertEqual(execute.call_args_list[2].args[1]['emission_date'].isoformat(), '2026-02-03')
@@ -255,29 +256,18 @@ class PaymentServiceTest(unittest.TestCase):
             session['user_id'] = 1
             session['session_version'] = 1
 
-        receivable = {
-            'correlative': 7,
-            'document_no': 'INV-7',
-            'emission_date': '2026-01-01',
-            'expiration_date': '2026-01-10',
+        client_summary = {
+            'client_key': 'C1',
             'client_code': 'C1',
             'client_name': 'Cliente de prueba',
-            'description': 'Suscripción de internet',
-            'coin_code': '01',
-            'coin_description': 'Bolívar',
-            'coin_symbol': 'BsS',
-            'coin_factor_type': 0,
-            'coin_sales_aliquot': 1.0,
-            'total': 10.0,
-            'payment_applied': 0.0,
-            'balance': 10.0,
-            'subscription_correlative': 2,
-            'plan_description': 'Plan de prueba',
-            'payment_status': 'pending',
+            'open_count': 2,
+            'receivable_count': 2,
+            'balance_in_bolivars': 9393.2,
+            'unconverted_count': 0,
         }
         with patch(
-            'flaskr.payments.routes.get_receivables',
-            return_value=([receivable], 1),
+            'flaskr.payments.routes.get_receivable_clients',
+            return_value=([client_summary], 1),
         ):
             response = client.get('/payments/')
             fragment = client.get(
@@ -291,30 +281,45 @@ class PaymentServiceTest(unittest.TestCase):
         self.assertNotIn('<!doctype html>', fragment.get_data(as_text=True).lower())
         self.assertIn('Pago de Servicios', page)
         self.assertIn('Cliente de prueba', page)
-        self.assertIn('Plan de prueba', page)
+        self.assertIn('9393.20 Bs', page)
         self.assertIn('id="receivablesFilterForm"', page)
         self.assertIn('hx-trigger="change from:select, submit"', page)
         self.assertIn('hx-target="#receivablesResults"', page)
-        self.assertIn('class="payment-row"', page)
-        self.assertIn('data-bs-target="#paymentModal"', page)
-        self.assertIn('hx-target="#paymentModalContent"', page)
-        self.assertNotIn('class="btn btn-sm btn-primary"', page)
-        self.assertNotIn('visualViewport', page)
-        missing_csrf = client.post('/payments/7/pay', data={'cash': '10.00'})
+        self.assertIn('hx-target="#clientDetails1"', page)
+        self.assertIn('id="clientDetails1"', page)
+        self.assertIn('id="paymentModal"', page)
+        self.assertIn('id="paymentModalContent"', page)
+        missing_csrf = client.post('/payments/7/pay', data={'payment_amount': '10.00'})
         self.assertEqual(missing_csrf.status_code, 400)
 
-        payment_receivable = {
+        client_receivables = [{
             'correlative': 7,
             'document_no': 'INV-7',
             'client_code': 'C1',
             'client_name': 'Cliente de prueba',
-            'coin_code': '02',
-            'coin_description': 'Dólar',
-            'coin_symbol': '$',
-            'coin_factor_type': 1,
-            'coin_sales_aliquot': 939.32,
+            'coin_code': '01',
+            'coin_description': 'Bolívar',
+            'coin_symbol': 'BsS',
             'balance': 10.0,
-            'balance_in_bolivars': 9393.2,
+            'balance_in_bolivars': 10.0,
+            'expiration_date': '2026-01-10',
+        }, {
+            'correlative': 8,
+            'document_no': 'INV-8',
+            'client_code': 'C1',
+            'client_name': 'Cliente de prueba',
+            'coin_code': '01',
+            'coin_description': 'Bolívar',
+            'coin_symbol': 'BsS',
+            'balance': 5.0,
+            'balance_in_bolivars': 5.0,
+            'expiration_date': '2026-02-10',
+        }]
+        payment_receivable = {
+            **client_receivables[0],
+            'client_id': 'C1',
+            'client_address': '',
+            'client_phone': '',
         }
         coins = [{
             'code': '01',
@@ -324,6 +329,9 @@ class PaymentServiceTest(unittest.TestCase):
             'sales_aliquot': 1.0,
         }]
         with patch(
+            'flaskr.payments.routes.get_client_receivables',
+            return_value=client_receivables,
+        ), patch(
             'flaskr.payments.routes.get_receivable_payment_form',
             return_value=payment_receivable,
         ), patch(
@@ -334,6 +342,10 @@ class PaymentServiceTest(unittest.TestCase):
                 coins,
             ),
         ):
+            client_detail = client.get(
+                '/payments/clients/C1/receivables?service=all&status=all&q=cliente&page=2',
+                headers={'HX-Request': 'true'},
+            )
             payment_form = client.get(
                 '/payments/7/payment-form?service=all&status=all&q=cliente&page=2',
                 headers={'HX-Request': 'true'},
@@ -343,16 +355,20 @@ class PaymentServiceTest(unittest.TestCase):
                 headers={'HX-Request': 'true'},
             )
 
+        client_detail_html = client_detail.get_data(as_text=True)
+        self.assertEqual(client_detail.status_code, 200)
+        self.assertIn('data-bs-target="#paymentModal"', client_detail_html)
+        self.assertIn('hx-target="#paymentModalContent"', client_detail_html)
+        self.assertNotIn('allocation_', client_detail_html)
         payment_form_html = payment_form.get_data(as_text=True)
         self.assertEqual(payment_form.status_code, 200)
         self.assertIn('name="payment_method"', payment_form_html)
         self.assertIn('name="payment_amount"', payment_form_html)
         self.assertIn('name="payment_coin_code"', payment_form_html)
         self.assertIn('hx-post="/payments/7/pay"', payment_form_html)
-        self.assertIn('id="paymentModalContent"', payment_form_html)
-        self.assertIn('Bolívares:', payment_form_html)
-        self.assertIn('9393.20 Bs', payment_form_html)
-        self.assertNotIn('<script>', payment_form_html)
+        self.assertIn('Saldo CxC', payment_form_html)
+        self.assertIn('name="payment_date"', payment_form_html)
+        self.assertIn('value="2"', payment_form_html)
         self.assertIn('name="transfer_reference"', transfer_details.get_data(as_text=True))
         self.assertIn('name="transfer_bank"', transfer_details.get_data(as_text=True))
 
@@ -411,6 +427,9 @@ class PaymentServiceTest(unittest.TestCase):
             'client_address': '',
             'client_phone': '',
             'coin_code': '01',
+            'factor_type': 0,
+            'sales_aliquot': 1.0,
+            'coin_status': '01',
             'document_no': 'INV-7',
             'total': 2.0,
             'payment_applied': 0.0,
@@ -451,6 +470,9 @@ class PaymentServiceTest(unittest.TestCase):
             'client_address': '',
             'client_phone': '',
             'coin_code': '01',
+            'factor_type': 0,
+            'sales_aliquot': 1.0,
+            'coin_status': '01',
             'document_no': 'INV-7',
             'total': 10.0,
             'payment_applied': 0.0,
@@ -472,6 +494,7 @@ class PaymentServiceTest(unittest.TestCase):
                         lock_result,
                         coin_result,
                         payment_result,
+                        Mock(),
                         SQLAlchemyError('procedure failed'),
                     ],
                 ) as execute, \
@@ -485,7 +508,7 @@ class PaymentServiceTest(unittest.TestCase):
                     'payment_amount': '10.00',
                 })
 
-        self.assertEqual(execute.call_count, 4)
+        self.assertEqual(execute.call_count, 5)
         commit.assert_not_called()
         rollback.assert_called_once()
 
@@ -498,6 +521,9 @@ class PaymentServiceTest(unittest.TestCase):
             'client_address': '',
             'client_phone': '',
             'coin_code': '01',
+            'factor_type': 0,
+            'sales_aliquot': 1.0,
+            'coin_status': '01',
             'document_no': 'INV-7',
             'total': 1000.0,
             'payment_applied': 0.0,
@@ -539,6 +565,9 @@ class PaymentServiceTest(unittest.TestCase):
             'client_address': '',
             'client_phone': '',
             'coin_code': '01',
+            'factor_type': 0,
+            'sales_aliquot': 1.0,
+            'coin_status': '01',
             'document_no': 'INV-7',
             'total': 1000.0,
             'payment_applied': 0.0,
@@ -622,7 +651,7 @@ class PaymentServiceTest(unittest.TestCase):
         commit.assert_called_once()
         rollback.assert_not_called()
 
-    def test_converted_payment_matching_displayed_balance_is_accepted(self):
+    def test_converted_payment_is_applied_in_the_receivable_currency(self):
         invoice = {
             'correlative': 7,
             'client_code': 'C1',
@@ -631,6 +660,9 @@ class PaymentServiceTest(unittest.TestCase):
             'client_address': '',
             'client_phone': '',
             'coin_code': '02',
+            'factor_type': 1,
+            'sales_aliquot': 939.32,
+            'coin_status': '01',
             'document_no': 'INV-7',
             'total': 25.0,
             'payment_applied': 0.0,
@@ -644,7 +676,7 @@ class PaymentServiceTest(unittest.TestCase):
             {'code': '02', 'factor_type': 1, 'sales_aliquot': 939.32, 'status': '01'},
         ]
         conversion_result = Mock()
-        conversion_result.scalar_one.return_value = 25.004
+        conversion_result.scalar_one.return_value = 25
         payment_result = Mock()
         payment_result.scalar_one.return_value = 20
         way_result = Mock()
@@ -697,7 +729,9 @@ class PaymentServiceTest(unittest.TestCase):
             )
 
         self.assertEqual(result['applied_amount'], Decimal('25.00'))
+        self.assertEqual(result['applied_coin_code'], '02')
         self.assertEqual(execute.call_args_list[3].args[1]['total'], 25.0)
+        self.assertEqual(execute.call_args_list[3].args[1]['coin_code'], '02')
         self.assertEqual(execute.call_args_list[4].args[1]['balance_applied'], 25.0)
         commit.assert_called_once()
         rollback.assert_not_called()

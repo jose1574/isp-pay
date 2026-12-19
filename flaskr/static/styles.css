@@ -312,6 +312,15 @@ button,
 	border-color: rgba(83, 163, 255, 0.3);
 }
 
+.payment-modal-dialog {
+	max-width: min(36rem, calc(100vw - 1rem));
+	margin: 0.5rem auto;
+}
+
+.payment-modal-dialog .modal-content:hover {
+	transform: none;
+}
+
 .card-header {
 	border-bottom: 1px solid rgba(159, 179, 217, 0.18);
 	background: rgba(83, 163, 255, 0.08);
@@ -699,6 +708,28 @@ textarea.form-control {
 		margin: 0.55rem;
 	}
 
+	.payment-modal-dialog {
+		max-width: calc(100vw - 1rem);
+		margin: 0.5rem auto;
+	}
+
+	.payment-modal-dialog .modal-body {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.payment-modal-dialog .modal-footer {
+		flex-wrap: nowrap;
+		gap: 0.5rem;
+	}
+
+	.payment-modal-dialog .modal-footer .btn {
+		flex: 1 1 0;
+		width: auto;
+		min-width: 0;
+		margin: 0;
+	}
+
 	body.modal-open,
 	body.modal-open .sticky-top,
 	body.modal-open .fixed-top,
@@ -711,40 +742,6 @@ textarea.form-control {
 	#receivablesResults .table-responsive {
 		min-width: 0;
 		max-width: 100%;
-	}
-
-	#paymentModal .modal-dialog {
-		width: auto;
-		max-width: calc(100vw - 1rem);
-		margin: 0.5rem auto;
-	}
-
-	#paymentModal .modal-content {
-		width: 100%;
-		min-width: 0;
-		max-width: 100%;
-		transform: none;
-	}
-
-	#paymentModal .modal-content:hover {
-		transform: none;
-	}
-
-	#paymentModal .modal-body {
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-
-	#paymentModal .modal-footer {
-		flex-wrap: nowrap;
-		gap: 0.5rem;
-	}
-
-	#paymentModal .modal-footer .btn {
-		flex: 1 1 0;
-		width: auto;
-		min-width: 0;
-		margin: 0;
 	}
 
 	.status-row {

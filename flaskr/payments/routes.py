@@ -19,9 +19,10 @@ from .services import (
     PAYMENT_METHOD_LABELS,
     PAYMENT_METHODS,
     PaymentValidationError,
+    get_client_receivables,
     get_payment_options,
     get_receivable_payment_form,
-    get_receivables,
+    get_receivable_clients,
     record_payment,
 )
 
@@ -40,15 +41,15 @@ def receivables():
     except ValueError:
         page = 1
 
-    rows, total = get_receivables(service, status, search, page)
+    rows, total = get_receivable_clients(service, status, search, page)
     page_count = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
     if page > page_count:
         page = page_count
-        rows, total = get_receivables(service, status, search, page)
+        rows, total = get_receivable_clients(service, status, search, page)
         page_count = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
 
     template = (
-        'payments/partials/receivables_list.html'
+        'payments/partials/clients_list.html'
         if request.headers.get('HX-Request') == 'true'
         else 'payments/receivables.html'
     )
@@ -61,6 +62,31 @@ def receivables():
         search=search,
         page=page,
         page_count=page_count,
+    )
+
+
+@payments_bp.get('/clients/<string:client_key>/receivables')
+def client_receivables(client_key):
+    service = request.args.get('service', 'internet')
+    if service not in {'internet', 'all'}:
+        service = 'internet'
+    status = request.args.get('status', 'open')
+    if status not in {'open', 'paid', 'all'}:
+        status = 'open'
+    search = (request.args.get('q') or '').strip()[:100]
+    try:
+        page = min(max(int(request.args.get('page', '1')), 1), 100000)
+    except ValueError:
+        page = 1
+    receivables = get_client_receivables(client_key, service)
+    return render_template(
+        'payments/partials/client_receivables.html',
+        client_key=client_key,
+        receivables=receivables,
+        service=service,
+        status=status,
+        search=search,
+        page=page,
     )
 
 

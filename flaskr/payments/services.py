@@ -1,7 +1,7 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from flaskr import db
 
@@ -33,6 +33,7 @@ BALANCE_SQL = """
         COALESCE(r.total, 0) - COALESCE(r.payment_applied, 0)
     )
 """
+CLIENT_KEY_SQL = "COALESCE(NULLIF(r.client_code, ''), NULLIF(r.client_id, ''), r.correlative::text)"
 
 
 class PaymentValidationError(ValueError):
@@ -84,86 +85,172 @@ def _parse_payment_date(value):
     return payment_date
 
 
-def get_receivables(service='internet', status='open', search='', page=1):
-    balance_sql = BALANCE_SQL
-    conditions = [
-        "r.operation_type = 'RECEIVABLE'",
-        'COALESCE(r.canceled, FALSE) = FALSE',
-    ]
-    params = {}
-
-    if service == 'internet':
-        conditions.append('l.receivable_correlative IS NOT NULL')
-    if status == 'open':
-        conditions.append(f'{balance_sql} > 0.01')
-    elif status == 'paid':
-        conditions.append(f'{balance_sql} <= 0.01')
-
-    if search:
-        conditions.append(
-            """
-            (
-                LOWER(COALESCE(r.client_name, '')) LIKE :search
-                OR LOWER(COALESCE(r.client_code, '')) LIKE :search
-                OR LOWER(COALESCE(r.document_no, '')) LIKE :search
-                OR LOWER(COALESCE(r.description, '')) LIKE :search
-                OR LOWER(COALESCE(p.description, '')) LIKE :search
-            )
-            """
+def get_receivable_clients(service='internet', status='open', search='', page=1):
+    service_condition = (
+        'AND l.receivable_correlative IS NOT NULL'
+        if service == 'internet'
+        else ''
+    )
+    ctes = f"""
+        WITH account_balances AS (
+            SELECT
+                {CLIENT_KEY_SQL} AS client_key,
+                r.client_name,
+                r.client_code,
+                r.document_no,
+                r.description,
+                {BALANCE_SQL} AS balance,
+                ROUND((CASE
+                    WHEN r.coin_code = '01' THEN {BALANCE_SQL}
+                    WHEN r.coin_code = '00' THEN NULL
+                    ELSE public.convert_value_to_coin(
+                        r.coin_code, '01', {BALANCE_SQL}, 'SALES', TRUE
+                    )
+                END)::numeric, 2) AS balance_in_bolivars
+            FROM public.receivable r
+            LEFT JOIN genius.subscription_receivable_link l
+                ON l.receivable_correlative = r.correlative
+            WHERE r.operation_type = 'RECEIVABLE'
+              AND COALESCE(r.canceled, FALSE) = FALSE
+              {service_condition}
+        ),
+        client_summaries AS (
+            SELECT
+                client_key,
+                MAX(client_name) AS client_name,
+                MAX(client_code) AS client_code,
+                COUNT(*) AS receivable_count,
+                SUM(CASE WHEN balance > 0.01 THEN 1 ELSE 0 END) AS open_count,
+                COALESCE(
+                    SUM(
+                        CASE
+                            WHEN balance > 0.01 THEN balance_in_bolivars
+                            ELSE 0
+                        END
+                    ),
+                    0
+                ) AS balance_in_bolivars,
+                SUM(
+                    CASE
+                        WHEN balance > 0.01 AND balance_in_bolivars IS NULL THEN 1
+                        ELSE 0
+                    END
+                ) AS unconverted_count,
+                BOOL_OR(
+                    LOWER(COALESCE(client_name, '')) LIKE :search
+                    OR LOWER(COALESCE(client_code, '')) LIKE :search
+                    OR LOWER(COALESCE(document_no, '')) LIKE :search
+                    OR LOWER(COALESCE(description, '')) LIKE :search
+                ) AS matches_search
+            FROM account_balances
+            GROUP BY client_key
+        ),
+        filtered_clients AS (
+            SELECT *
+            FROM client_summaries
+            WHERE (:status = 'all'
+                   OR (:status = 'open' AND open_count > 0)
+                   OR (:status = 'paid' AND open_count = 0))
+              AND (:search = '%%' OR matches_search)
         )
-        params['search'] = f'%{search.lower()}%'
-
-    where_sql = ' AND '.join(conditions)
-    joins_sql = """
-        FROM public.receivable r
-        LEFT JOIN genius.subscription_receivable_link l
-            ON l.receivable_correlative = r.correlative
-        LEFT JOIN genius.subscription s
-            ON s.correlative = l.subscription_correlative
-        LEFT JOIN genius.plans p
-            ON p.code = s.plan_code
-        LEFT JOIN public.coin currency
-            ON currency.code = r.coin_code
-    """
+        """
+    params = {
+        'search': f'%{search.lower()}%' if search else '%%',
+        'status': status,
+    }
     total = db.session.execute(
-        text(f'SELECT COUNT(*) {joins_sql} WHERE {where_sql}'),
+        text(f'{ctes} SELECT COUNT(*) FROM filtered_clients'),
         params,
     ).scalar_one()
-    rows = db.session.execute(
+    result = db.session.execute(
+        text(
+            f"""
+        {ctes}
+        SELECT filtered_clients.*
+        FROM filtered_clients
+        ORDER BY client_name, client_key
+        LIMIT :limit OFFSET :offset
+        """
+        ),
+        {**params, 'limit': PAGE_SIZE, 'offset': (page - 1) * PAGE_SIZE},
+    ).mappings().all()
+    return result, total
+
+
+def get_client_receivables(client_key, service='internet'):
+    service_condition = (
+        'AND l.receivable_correlative IS NOT NULL'
+        if service == 'internet'
+        else ''
+    )
+    return db.session.execute(
         text(
             f"""
             SELECT
                 r.correlative,
+                r.client_name,
                 r.document_no,
                 r.emission_date,
                 r.expiration_date,
-                r.client_code,
-                r.client_name,
                 r.description,
                 r.coin_code,
-                currency.description AS coin_description,
-                currency.symbol AS coin_symbol,
-                currency.factor_type AS coin_factor_type,
-                currency.sales_aliquot AS coin_sales_aliquot,
+                COALESCE(currency.description, r.coin_code) AS coin_description,
+                COALESCE(currency.symbol, r.coin_code) AS coin_symbol,
                 COALESCE(r.total, 0) AS total,
                 COALESCE(r.payment_applied, 0) AS payment_applied,
-                {balance_sql} AS balance,
-                l.subscription_correlative,
-                p.description AS plan_description,
-                CASE
-                    WHEN {balance_sql} <= 0.01 THEN 'paid'
-                    WHEN COALESCE(r.payment_applied, 0) > 0 THEN 'partial'
-                    ELSE 'pending'
-                END AS payment_status
-            {joins_sql}
-            WHERE {where_sql}
-            ORDER BY r.emission_date DESC, r.correlative DESC
-            LIMIT :limit OFFSET :offset
+                {BALANCE_SQL} AS balance,
+                ROUND((CASE
+                    WHEN r.coin_code = '01' THEN {BALANCE_SQL}
+                    WHEN r.coin_code = '00' THEN NULL
+                    ELSE public.convert_value_to_coin(
+                        r.coin_code, '01', {BALANCE_SQL}, 'SALES', TRUE
+                    )
+                END)::numeric, 2) AS balance_in_bolivars,
+                {CLIENT_KEY_SQL} AS client_key
+            FROM public.receivable r
+            LEFT JOIN public.coin currency ON currency.code = r.coin_code
+            LEFT JOIN genius.subscription_receivable_link l
+                ON l.receivable_correlative = r.correlative
+            WHERE r.operation_type = 'RECEIVABLE'
+              AND COALESCE(r.canceled, FALSE) = FALSE
+              AND {CLIENT_KEY_SQL} = :client_key
+              {service_condition}
+            ORDER BY r.emission_date, r.correlative
             """
         ),
-        {**params, 'limit': PAGE_SIZE, 'offset': (page - 1) * PAGE_SIZE},
+        {'client_key': client_key},
     ).mappings().all()
-    return rows, total
+
+
+def get_receivable_payment_form(receivable_correlative):
+    return db.session.execute(
+        text(
+            f"""
+            SELECT
+                r.correlative,
+                r.client_code,
+                r.client_name,
+                r.document_no,
+                r.coin_code,
+                COALESCE(currency.description, r.coin_code) AS coin_description,
+                COALESCE(currency.symbol, r.coin_code) AS coin_symbol,
+                {BALANCE_SQL} AS balance,
+                ROUND((CASE
+                    WHEN r.coin_code = '01' THEN {BALANCE_SQL}
+                    WHEN r.coin_code = '00' THEN NULL
+                    ELSE public.convert_value_to_coin(
+                        r.coin_code, '01', {BALANCE_SQL}, 'SALES', TRUE
+                    )
+                END)::numeric, 2) AS balance_in_bolivars
+            FROM public.receivable r
+            LEFT JOIN public.coin currency ON currency.code = r.coin_code
+            WHERE r.correlative = :correlative
+              AND r.operation_type = 'RECEIVABLE'
+              AND COALESCE(r.canceled, FALSE) = FALSE
+            """
+        ),
+        {'correlative': receivable_correlative},
+    ).mappings().first()
 
 
 def get_payment_options():
@@ -198,39 +285,6 @@ def get_payment_options():
     return banks, card_types, coins
 
 
-def get_receivable_payment_form(receivable_correlative):
-    return db.session.execute(
-        text(
-            f"""
-            SELECT
-                r.correlative,
-                r.client_code,
-                r.client_name,
-                r.coin_code,
-                COALESCE(currency.description, r.coin_code) AS coin_description,
-                COALESCE(currency.symbol, r.coin_code) AS coin_symbol,
-                currency.factor_type AS coin_factor_type,
-                currency.sales_aliquot AS coin_sales_aliquot,
-                {BALANCE_SQL} AS balance,
-                CASE
-                    WHEN r.coin_code = '01' THEN {BALANCE_SQL}
-                    WHEN r.coin_code = '00' THEN NULL
-                    ELSE public.convert_value_to_coin(
-                        r.coin_code, '01', {BALANCE_SQL}, 'SALES', TRUE
-                    )
-                END AS balance_in_bolivars
-            FROM public.receivable r
-            LEFT JOIN public.coin currency
-                ON currency.code = r.coin_code
-            WHERE r.correlative = :correlative
-              AND r.operation_type = 'RECEIVABLE'
-              AND COALESCE(r.canceled, FALSE) = FALSE
-            """
-        ),
-        {'correlative': receivable_correlative},
-    ).mappings().first()
-
-
 def record_payment(receivable_correlative, form):
     try:
         payment_date = _parse_payment_date(form.get('payment_date'))
@@ -238,6 +292,8 @@ def record_payment(receivable_correlative, form):
         payment_coin_code = (form.get('payment_coin_code') or '').strip()
         if not payment_coin_code:
             raise PaymentValidationError('Selecciona la moneda en la que recibirás el pago.')
+        if payment_coin_code == '00':
+            raise PaymentValidationError('Selecciona una moneda válida para el pago.')
         bank_code = (form.get('transfer_bank') or '').strip()
         card_type_code = (form.get('debit_card_type') or '').strip()
         if amounts['transfer'] and bank_code:
@@ -256,23 +312,21 @@ def record_payment(receivable_correlative, form):
                     r.client_phone,
                     r.coin_code,
                     r.document_no,
-                    r.total,
-                    r.payment_applied,
                     {BALANCE_SQL} AS balance
                 FROM public.receivable r
                 WHERE r.correlative = :correlative
                   AND r.operation_type = 'RECEIVABLE'
                   AND COALESCE(r.canceled, FALSE) = FALSE
-                FOR UPDATE
+                FOR UPDATE OF r
                 """
             ),
             {'correlative': receivable_correlative},
         ).mappings().first()
         if receivable is None:
             raise PaymentValidationError('La cuenta por cobrar no existe o no está disponible.')
-
         if not receivable['coin_code']:
             raise PaymentValidationError('La cuenta por cobrar no tiene una moneda configurada.')
+
         balance = Decimal(str(receivable['balance'] or 0)).quantize(
             CENT,
             rounding=ROUND_HALF_UP,
@@ -285,14 +339,17 @@ def record_payment(receivable_correlative, form):
                 """
                 SELECT code, factor_type, sales_aliquot, status
                 FROM public.coin
-                WHERE code IN (:payment_coin_code, :receivable_coin_code, '01')
+                WHERE code IN :coin_codes
                 ORDER BY code
                 FOR SHARE
                 """
-            ),
+            ).bindparams(bindparam('coin_codes', expanding=True)),
             {
-                'payment_coin_code': payment_coin_code,
-                'receivable_coin_code': receivable['coin_code'],
+                'coin_codes': sorted({
+                    payment_coin_code,
+                    receivable['coin_code'],
+                    '01',
+                }),
             },
         ).mappings().all()
         coins_by_code = {coin['code']: coin for coin in coin_rows}
@@ -300,11 +357,14 @@ def record_payment(receivable_correlative, form):
         receivable_coin = coins_by_code.get(receivable['coin_code'])
         if payment_coin is None or receivable_coin is None or '01' not in coins_by_code:
             raise PaymentValidationError('No fue posible obtener la tasa de cambio de la moneda.')
-        if payment_coin_code != receivable['coin_code'] and (
-            payment_coin['status'] != '01' or receivable_coin['status'] != '01'
+        if payment_coin['status'] != '01':
+            raise PaymentValidationError('La moneda seleccionada ya no está activa.')
+        if (
+            payment_coin_code != receivable['coin_code']
+            and receivable_coin['status'] != '01'
         ):
             raise PaymentValidationError(
-                'Una de las monedas necesarias para la conversión ya no está activa.'
+                'La moneda de la cuenta ya no está activa para la conversión.'
             )
         _validate_exchange_coin(payment_coin)
         _validate_exchange_coin(receivable_coin)
@@ -331,7 +391,9 @@ def record_payment(receivable_correlative, form):
                 },
             ).scalar_one()
             if converted_amount is None:
-                raise PaymentValidationError('No fue posible convertir el pago a la moneda de la cuenta.')
+                raise PaymentValidationError(
+                    'No fue posible convertir el pago a la moneda de la cuenta.'
+                )
             applied_total = Decimal(str(converted_amount)).quantize(
                 CENT,
                 rounding=ROUND_HALF_UP,
@@ -375,7 +437,9 @@ def record_payment(receivable_correlative, form):
                 'client_name_fiscal': 0,
                 'credit_days': 0,
                 'expiration_date': payment_date,
-                'description': f'Pago de CxC {receivable["document_no"] or receivable_correlative}',
+                'description': (
+                    f'Pago de CxC {receivable["document_no"] or receivable_correlative}'
+                ),
                 'comments': '',
                 'seller': '00',
                 'user_code': '00',
@@ -466,7 +530,9 @@ def record_payment(receivable_correlative, form):
                 'station': '00',
                 'user_code': '00',
                 'arching_box_correlative': 0,
-                'description': f'Pago CxC {receivable["document_no"] or receivable_correlative}',
+                'description': (
+                    f'Pago CxC {receivable["document_no"] or receivable_correlative}'
+                ),
                 'bio_payment': float(amounts['bio_payment']),
                 'movil_payment': float(amounts['movil_payment']),
                 'courtesy_payment': 0.0,
